@@ -9,6 +9,9 @@ import IncidentDrawer from '../components/MapPage/IncidentDrawer'
 import CriticalAlertBanner from '../components/MapPage/CriticalAlertBanner'
 import ForecastTimeline from '../components/MapPage/ForecastTimeline'
 import SituationReportModal from '../components/MapPage/SituationReportModal'
+import ForecastStatusBadge from '../components/MapPage/ForecastStatusBadge'
+import { getForecastStatus } from '../utils/forecastStatus'
+import type { ForecastMeta } from '../utils/forecastStatus'
 
 // Import Layout
 import Layout from "../components/Layout"
@@ -155,6 +158,15 @@ export default function MapPage() {
   const [isSitrepOpen, setIsSitrepOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [geoData, setGeoData] = useState<any>(ENRICHED_SAMPLE_GEOJSON);
+
+  // Forecast freshness (the backend sends it in the `meta` block)
+  const [forecastLoading, setForecastLoading] = useState<boolean>(true);
+  const [usingSample, setUsingSample] = useState<boolean>(true); // true until a real forecast arrives
+  const [forecastEmpty, setForecastEmpty] = useState<boolean>(false);
+  const [forecastMeta, setForecastMeta] = useState<ForecastMeta | null>(null);
+  const [receivedAt, setReceivedAt] = useState<number | null>(null);
+  const [now, setNow] = useState<number>(() => Date.now());
+  const reloadRef = useRef<() => void>(() => {});
 
   // Centre map from search bar
   const centerMap = useCallback((lat: number, lon: number) => {
@@ -411,20 +423,41 @@ export default function MapPage() {
     sheltersGroup.addTo(map);
 
     // Load initial forecast data
+    // Accepts a forecast from the backend (REST or WebSocket) and records its freshness.
+    const acceptForecast = (data: any) => {
+      if (!data || !Array.isArray(data.features)) {
+        throw new Error('Forecast is not a FeatureCollection');
+      }
+      const meta: ForecastMeta | null =
+        data.meta && typeof data.meta === 'object' ? data.meta : null;
+      setGeoData(data);
+      setForecastMeta(meta);
+      setForecastEmpty(data.features.length === 0);
+      setUsingSample(false);
+      setReceivedAt(Date.now());
+    };
+
     const loadGeoJSON = async () => {
+      setForecastLoading(true);
       try {
         const response = await fetch('/api/bushfire-forecast');
         if (!response.ok) throw new Error(`HTTP error ${response.status}`);
         const data = await response.json();
-        setGeoData(data);
-        renderGeoJSON(data, [1, 2, 3, 4, 5], 0);
+        acceptForecast(data);
       } catch (error) {
         console.warn('Backend API offline, rendering enhanced Victoria risk map:', error);
+        // The built-in example areas are shown, and the badge says they are not a real forecast.
         setGeoData(ENRICHED_SAMPLE_GEOJSON);
-        renderGeoJSON(ENRICHED_SAMPLE_GEOJSON, [1, 2, 3, 4, 5], 0);
+        setForecastMeta(null);
+        setForecastEmpty(false);
+        setUsingSample(true);
+        setReceivedAt(null);
+      } finally {
+        setForecastLoading(false);
       }
     };
 
+    reloadRef.current = loadGeoJSON;
     loadGeoJSON();
 
     // WebSocket set up for live updates
@@ -437,8 +470,7 @@ export default function MapPage() {
     ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
-        setGeoData(data);
-        renderGeoJSON(data, selectedRisks, forecastStep);
+        acceptForecast(data);
       } catch (error) {
         console.error('WebSocket data error:', error);
       }
@@ -459,6 +491,12 @@ export default function MapPage() {
     };
   }, []);
 
+  // Refresh "now" every 30 seconds so the age text and live/stale check stay up to date
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
   // Update polygon layers whenever selectedRisks filter or forecastStep changes
   useEffect(() => {
     if (mapRef.current && geoData) {
@@ -468,6 +506,15 @@ export default function MapPage() {
 
   // Primary extreme zone helper for alert banner
   const primaryExtremeZone = ENRICHED_SAMPLE_GEOJSON.features.find(f => f.properties.risk_factor === 1);
+
+  const forecastStatus = getForecastStatus({
+    loading: forecastLoading,
+    usingSample,
+    empty: forecastEmpty,
+    meta: forecastMeta,
+    receivedAt,
+    now,
+  });
 
   return (
     <Layout title="Fire Map" showTopbar={false}>
@@ -491,6 +538,16 @@ export default function MapPage() {
               handleFocusZone(primaryExtremeZone);
             }
           }}
+        />
+
+        {/* 2b. Forecast freshness badge (live / stale / unavailable / sample) */}
+        <ForecastStatusBadge
+          status={forecastStatus}
+          meta={forecastMeta}
+          receivedAt={receivedAt}
+          now={now}
+          empty={forecastEmpty}
+          onRetry={() => reloadRef.current()}
         />
 
         {/* 3. Floating Map Controls (Top Right) */}
