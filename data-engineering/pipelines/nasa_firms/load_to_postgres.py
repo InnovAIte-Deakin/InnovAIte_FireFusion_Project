@@ -14,10 +14,18 @@ CREATE TABLE IF NOT EXISTS "Fire_Events" (
     latitude DOUBLE PRECISION NOT NULL,
     longitude DOUBLE PRECISION NOT NULL,
     event_date DATE NOT NULL,
+    event_time_utc TIMESTAMPTZ NULL,
     confidence_score INTEGER,
+    confidence_rating VARCHAR(20) NULL,
     source_system VARCHAR(100) NOT NULL
 );
 """
+
+# Add the new columns to tables created before they existed.
+ADD_COLUMNS_SQL = [
+    'ALTER TABLE "Fire_Events" ADD COLUMN IF NOT EXISTS event_time_utc TIMESTAMPTZ NULL;',
+    'ALTER TABLE "Fire_Events" ADD COLUMN IF NOT EXISTS confidence_rating VARCHAR(20) NULL;'
+]
 
 CREATE_INDEXES_SQL = [
     'CREATE INDEX IF NOT EXISTS idx_fire_events_latitude ON "Fire_Events" (latitude);',
@@ -39,6 +47,10 @@ def load_fire_events():
     df["latitude"] = pd.to_numeric(df["latitude"], errors="coerce")
     df["longitude"] = pd.to_numeric(df["longitude"], errors="coerce")
     df["event_date"] = pd.to_datetime(df["event_date"], errors="coerce").dt.date
+    if "event_time_utc" in df.columns:
+        df["event_time_utc"] = pd.to_datetime(df["event_time_utc"], errors="coerce", utc=True)
+    if "confidence_rating" in df.columns:
+        df["confidence_rating"] = df["confidence_rating"].astype("string")
     df["confidence_score"] = pd.to_numeric(df["confidence_score"], errors="coerce").astype("Int64")
     df["source_system"] = df["source_system"].fillna("NASA FIRMS")
 
@@ -46,6 +58,9 @@ def load_fire_events():
 
     with engine.begin() as connection:
         connection.execute(text(CREATE_TABLE_SQL))
+
+        for add_column_sql in ADD_COLUMNS_SQL:
+            connection.execute(text(add_column_sql))
 
         connection.execute(text('TRUNCATE TABLE "Fire_Events";'))
 

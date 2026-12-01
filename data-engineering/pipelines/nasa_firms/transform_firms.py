@@ -1,101 +1,163 @@
+"""
+Transform historical NASA FIRMS detections into the Fire_Events CSV.
+
+Keeps every valid detection's confidence rating and UTC detection time:
+
+- Confidence: MODIS reports a number (0-100) but VIIRS reports a letter
+  (l / n / h). Letters are mapped to a score (low=30, nominal=60, high=90,
+  the same mapping as realtime_ingest_firms.py) instead of being dropped,
+  and the original rating is kept in `confidence_rating`.
+- Time: FIRMS gives `acq_time` as HHMM in UTC (e.g. 345 = 03:45). It is
+  combined with `acq_date` into `event_time_utc` so a detection can be
+  checked against a forecast window (e.g. 12 hours).
+
+Usage:
+    python transform_firms.py [--input RAW_CSV] [--output PROCESSED_CSV]
+"""
+
+import argparse
+from pathlib import Path
+
 import pandas as pd
 
-# -------------------------------
-# STEP 1: Load raw data
-# -------------------------------
-df = pd.read_csv(
-    "../../data/raw/firms_data.csv",
-    low_memory=False
-)
+SCRIPT_DIR = Path(__file__).resolve().parent
+DEFAULT_INPUT = SCRIPT_DIR / "../../data/raw/firms_data.csv"
+DEFAULT_OUTPUT = SCRIPT_DIR / "../../data/processed/fire_events.csv"
 
-print("Raw data loaded. Rows:", len(df))
+# Black Summer period
+START_DATE = "2019-01-01"
+END_DATE = "2020-05-31"
 
-# -------------------------------
-# STEP 2: Remove duplicate header rows (if any)
-# -------------------------------
-df = df[df['acq_date'] != 'acq_date']
+# VIIRS letter ratings -> score (matches realtime_ingest_firms.py)
+CONFIDENCE_MAPPING = {
+    "l": 30,
+    "low": 30,
+    "n": 60,
+    "nominal": 60,
+    "h": 90,
+    "high": 90,
+}
 
-# -------------------------------
-# STEP 3: Convert date column
-# -------------------------------
-df['acq_date'] = pd.to_datetime(df['acq_date'], errors='coerce')
-
-# Remove invalid dates
-df = df.dropna(subset=['acq_date'])
-
-print("Valid dates:", len(df))
-
-# -------------------------------
-# STEP 4: Filter Black Summer period
-# -------------------------------
-df = df[
-    (df['acq_date'] >= '2019-01-01') &
-    (df['acq_date'] <= '2020-05-31')
+OUTPUT_COLUMNS = [
+    "event_id",
+    "weather_id",
+    "topo_id",
+    "fuel_id",
+    "facility_id",
+    "latitude",
+    "longitude",
+    "event_date",
+    "event_time_utc",
+    "confidence_score",
+    "confidence_rating",
+    "source_system",
 ]
 
-print("Rows after date filtering:", len(df))
 
-# -------------------------------
-# STEP 5: Clean numeric columns
-# -------------------------------
-df['latitude'] = pd.to_numeric(df['latitude'], errors='coerce')
-df['longitude'] = pd.to_numeric(df['longitude'], errors='coerce')
-df['confidence'] = pd.to_numeric(df['confidence'], errors='coerce')
+def parse_confidence(confidence: pd.Series) -> pd.Series:
+    """Return a numeric score for MODIS numbers and VIIRS letters."""
+    text = confidence.astype(str).str.strip().str.lower()
+    mapped = text.map(CONFIDENCE_MAPPING)
+    numeric = pd.to_numeric(confidence, errors="coerce")
+    return mapped.fillna(numeric)
 
-# Drop invalid rows
-df = df.dropna(subset=['latitude', 'longitude', 'confidence'])
 
-print("Rows after cleaning:", len(df))
+def parse_utc_time(acq_date: pd.Series, acq_time: pd.Series) -> pd.Series:
+    """Combine acq_date and HHMM acq_time into a UTC timestamp."""
+    hhmm = (
+        pd.to_numeric(acq_time, errors="coerce")
+        .astype("Int64")
+        .astype(str)
+        .str.zfill(4)
+    )
+    hours = pd.to_numeric(hhmm.str[:2], errors="coerce")
+    minutes = pd.to_numeric(hhmm.str[2:], errors="coerce")
+    valid = hours.between(0, 23) & minutes.between(0, 59)
 
-# -------------------------------
-# STEP 6: Create Fire_Events table
-# -------------------------------
-fire_df = pd.DataFrame()
+    timestamp = (
+        acq_date
+        + pd.to_timedelta(hours.where(valid), unit="h")
+        + pd.to_timedelta(minutes.where(valid), unit="m")
+    )
+    return timestamp.dt.tz_localize("UTC")
 
-# Primary key
-fire_df['event_id'] = range(1, len(df) + 1)
 
-# Foreign keys (left NULL for integration phase)
-fire_df['weather_id'] = None
-fire_df['topo_id'] = None
-fire_df['fuel_id'] = None
-fire_df['facility_id'] = None
+def transform_firms(df: pd.DataFrame) -> pd.DataFrame:
+    """Clean raw FIRMS rows and build the Fire_Events table."""
+    # Remove duplicate header rows (if any)
+    df = df[df["acq_date"] != "acq_date"].copy()
 
-# Core columns
-fire_df['latitude'] = df['latitude']
-fire_df['longitude'] = df['longitude']
-fire_df['event_date'] = df['acq_date']
-fire_df['confidence_score'] = df['confidence']
-fire_df['source_system'] = 'NASA FIRMS'
+    # Dates
+    df["acq_date"] = pd.to_datetime(df["acq_date"], errors="coerce")
+    df = df.dropna(subset=["acq_date"])
+    print("Valid dates:", len(df))
 
-# -------------------------------
-# STEP 7: Reorder columns (IMPORTANT)
-# -------------------------------
-fire_df = fire_df[
-    [
-        'event_id',
-        'weather_id',
-        'topo_id',
-        'fuel_id',
-        'facility_id',
-        'latitude',
-        'longitude',
-        'event_date',
-        'confidence_score',
-        'source_system'
-    ]
-]
+    df = df[(df["acq_date"] >= START_DATE) & (df["acq_date"] <= END_DATE)]
+    print("Rows after date filtering:", len(df))
 
-# -------------------------------
-# STEP 8: Save processed data
-# -------------------------------
-output_path = "../../data/processed/fire_events.csv"
-fire_df.to_csv(output_path, index=False)
+    # Coordinates and confidence
+    df["latitude"] = pd.to_numeric(df["latitude"], errors="coerce")
+    df["longitude"] = pd.to_numeric(df["longitude"], errors="coerce")
+    df["confidence_rating"] = df["confidence"].astype(str).str.strip()
+    df["confidence_score"] = parse_confidence(df["confidence"])
 
-# -------------------------------
-# STEP 9: Final Output
-# -------------------------------
-print("\nFire_Events table created successfully!")
-print("Saved at:", output_path)
-print("\n Preview:")
-print(fire_df.head())
+    df = df.dropna(subset=["latitude", "longitude", "confidence_score"])
+    print("Rows after cleaning:", len(df))
+
+    # UTC detection time
+    if "acq_time" in df.columns:
+        df["event_time_utc"] = parse_utc_time(df["acq_date"], df["acq_time"])
+    else:
+        df["event_time_utc"] = pd.NaT
+
+    missing_time = df["event_time_utc"].isna().sum()
+    if missing_time:
+        print(f"Warning: {missing_time} detections have no valid acq_time.")
+
+    # Reset the index so columns line up row-for-row in the new table.
+    df = df.reset_index(drop=True)
+
+    fire_df = pd.DataFrame(index=df.index)
+    fire_df["event_id"] = range(1, len(df) + 1)
+
+    # Foreign keys (left NULL for integration phase)
+    fire_df["weather_id"] = None
+    fire_df["topo_id"] = None
+    fire_df["fuel_id"] = None
+    fire_df["facility_id"] = None
+
+    fire_df["latitude"] = df["latitude"]
+    fire_df["longitude"] = df["longitude"]
+    fire_df["event_date"] = df["acq_date"].dt.date
+    fire_df["event_time_utc"] = df["event_time_utc"].dt.strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    fire_df["confidence_score"] = df["confidence_score"].round().astype("Int64")
+    fire_df["confidence_rating"] = df["confidence_rating"]
+    fire_df["source_system"] = "NASA FIRMS"
+
+    return fire_df[OUTPUT_COLUMNS]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    args = parser.parse_args()
+
+    raw = pd.read_csv(args.input, low_memory=False)
+    print("Raw data loaded. Rows:", len(raw))
+
+    fire_df = transform_firms(raw)
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    fire_df.to_csv(args.output, index=False)
+
+    print("\nFire_Events table created successfully!")
+    print("Saved at:", args.output)
+    print("\nPreview:")
+    print(fire_df.head())
+
+
+if __name__ == "__main__":
+    main()
