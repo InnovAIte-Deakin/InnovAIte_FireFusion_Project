@@ -671,6 +671,7 @@ export default function MapPage() {
             visibility: '3 km'
           }}
           zonesData={geoData}
+          forecastMeta={forecastMeta}
         />
 
       </div>

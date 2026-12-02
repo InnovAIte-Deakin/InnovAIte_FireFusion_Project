@@ -1328,6 +1328,7 @@
 .doc-pill.high { background: #ffedd5; color: #c2410c; }
 .doc-pill.medium { background: #fef9c3; color: #854d0e; }
 .doc-pill.low { background: #dcfce7; color: #15803d; }
+.doc-pill.very-low { background: #f1f5f9; color: #475569; }
 
 .doc-bullet-list {
   margin: 0;
