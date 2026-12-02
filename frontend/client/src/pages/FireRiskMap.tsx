@@ -636,6 +636,7 @@ export default function MapPage() {
         {selectedZone && (
           <IncidentDrawer
             zone={selectedZone}
+            forecastMeta={forecastMeta}
             onClose={() => setSelectedZone(null)}
             onFocusZone={handleFocusZone}
           />
