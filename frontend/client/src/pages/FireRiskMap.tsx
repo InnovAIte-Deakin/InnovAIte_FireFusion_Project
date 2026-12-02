@@ -13,8 +13,11 @@ import SituationReportModal from '../components/MapPage/SituationReportModal'
 // Import Layout
 import Layout from "../components/Layout"
 
-// Import Forecast API & WebSocket dependencies
-import forecastApi, { normaliseForecastCollection } from '../apis/forecast-api'
+// Import Forecast API & WebSocket helpers
+import forecastApi, {
+  getForecastWebSocketUrl,
+  normaliseForecastCollection,
+} from '../apis/forecast-api'
 import ReconnectingWebSocket from 'reconnecting-websocket'
 
 // Import Leaflet
@@ -171,7 +174,7 @@ export default function MapPage() {
     shelters: true
   });
   const [forecastStep, setForecastStep] = useState<number>(0);
-  const [isWsConnected, setIsWsConnected] = useState<boolean>(true);
+  const [isWsConnected, setIsWsConnected] = useState<boolean>(false);
   const [isSitrepOpen, setIsSitrepOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [geoData, setGeoData] = useState<ForecastCollection>({
@@ -447,30 +450,31 @@ export default function MapPage() {
 
     loadGeoJSON();
 
-    // WebSocket set up for live updates
-    const ws = new ReconnectingWebSocket('/api/ws');
+    // WebSocket set up for live updates using absolute ws:// or wss:// URL
+    const ws = new ReconnectingWebSocket(getForecastWebSocketUrl());
 
     ws.onopen = () => {
-      setIsWsConnected(true);
+      if (isMounted) setIsWsConnected(true);
     };
 
     ws.onmessage = (event) => {
       try {
-        const data = JSON.parse(event.data);
-        setGeoData(data);
-        renderGeoJSON(data, selectedRisks, forecastStep);
+        const raw = JSON.parse(event.data);
+        const normalised = normaliseForecastCollection(raw) as ForecastCollection;
+        if (!isMounted) return;
+        setGeoData(normalised);
       } catch (error) {
-        console.error('WebSocket data error:', error);
+        console.error('WebSocket forecast payload error:', error);
       }
     };
 
     ws.onerror = (err) => {
       console.warn('WebSocket reconnecting:', err);
-      setIsWsConnected(false);
+      if (isMounted) setIsWsConnected(false);
     };
 
     ws.onclose = () => {
-      setIsWsConnected(false);
+      if (isMounted) setIsWsConnected(false);
     };
 
     return () => {
