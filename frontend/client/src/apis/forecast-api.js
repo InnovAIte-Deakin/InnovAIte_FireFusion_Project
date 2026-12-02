@@ -2,6 +2,113 @@ import axiosClient from "./axios-client";
 
 const BASE_FORECAST_PATH = "/bushfire-forecast";
 
+/**
+ * Resolve the WebSocket endpoint URL for live bushfire forecast updates.
+ * Supports explicit VITE_WS_URL, derivation from VITE_API_BASE_URL, or
+ * same-origin /api/ws (used by Vite dev proxy and reverse-proxy ingress).
+ */
+export function getForecastWebSocketUrl() {
+  const envWsUrl =
+    typeof import.meta !== "undefined" && import.meta.env?.VITE_WS_URL;
+  if (envWsUrl) {
+    return envWsUrl;
+  }
+
+  const envApiBase =
+    typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE_URL;
+  if (envApiBase && /^https?:\/\//i.test(envApiBase)) {
+    const wsBase = envApiBase
+      .replace(/^http:/i, "ws:")
+      .replace(/^https:/i, "wss:")
+      .replace(/\/+$/, "");
+    return wsBase.endsWith("/api") ? `${wsBase}/ws` : `${wsBase}/api/ws`;
+  }
+
+  if (typeof window !== "undefined" && window.location?.host) {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${protocol}//${window.location.host}/api/ws`;
+  }
+
+  return "ws://localhost:8080/api/ws";
+}
+
+/**
+ * Compute a [lat, lon] Leaflet center point from a GeoJSON Polygon geometry
+ * whose coordinates use the standard [longitude, latitude] order.
+ */
+export function computePolygonCenter(geometry) {
+  const ring = geometry?.coordinates?.[0];
+  if (!Array.isArray(ring) || ring.length === 0) {
+    return null;
+  }
+
+  // Exclude closing vertex when identical to first vertex so centroid isn't skewed
+  const points =
+    ring.length > 1 &&
+    ring[0][0] === ring[ring.length - 1][0] &&
+    ring[0][1] === ring[ring.length - 1][1]
+      ? ring.slice(0, -1)
+      : ring;
+
+  let lonSum = 0;
+  let latSum = 0;
+  let validCount = 0;
+
+  for (const pos of points) {
+    if (Array.isArray(pos) && pos.length >= 2) {
+      const [lon, lat] = pos;
+      if (typeof lon === "number" && typeof lat === "number") {
+        lonSum += lon;
+        latSum += lat;
+        validCount += 1;
+      }
+    }
+  }
+
+  if (validCount === 0) {
+    return null;
+  }
+
+  return [
+    Number((latSum / validCount).toFixed(5)),
+    Number((lonSum / validCount).toFixed(5)),
+  ];
+}
+
+/**
+ * Normalise a Backend GeoJSON FeatureCollection so every Polygon feature has a
+ * stable id, display name, and [lat, lon] center while preserving all Backend
+ * contract fields (risk_factor, fire_probability, meta).
+ */
+export function normaliseForecastCollection(collection) {
+  if (!collection || collection.type !== "FeatureCollection" || !Array.isArray(collection.features)) {
+    throw new Error("Invalid forecast FeatureCollection payload");
+  }
+
+  const features = collection.features.map((feature, index) => {
+    const props = feature?.properties || {};
+    const center =
+      Array.isArray(props.center) && props.center.length === 2
+        ? props.center
+        : computePolygonCenter(feature?.geometry);
+
+    return {
+      ...feature,
+      properties: {
+        ...props,
+        id: props.id || `VIC-ZONE-${String(index + 1).padStart(2, "0")}`,
+        name: props.name || `Victorian Forecast Sector #${index + 1}`,
+        ...(center ? { center } : {}),
+      },
+    };
+  });
+
+  return {
+    ...collection,
+    features,
+  };
+}
+
 export const forecastApi = {
   /**
    * Fetch current bushfire risk polygons (GET /api/bushfire-forecast).
