@@ -181,6 +181,8 @@ export default function MapPage() {
     type: 'FeatureCollection',
     features: [],
   });
+  const [forecastMeta, setForecastMeta] = useState<ForecastMetaState | null>(null);
+  const [statusDismissed, setStatusDismissed] = useState<boolean>(false);
 
   // Centre map from search bar
   const centerMap = useCallback((lat: number, lon: number) => {
@@ -274,6 +276,17 @@ export default function MapPage() {
     if (bounds.isValid()) {
       mapRef.current.flyToBounds(bounds, { maxZoom: 11, duration: 1.0 });
     }
+  }, []);
+
+  // Explicitly load sample demonstration zones when no live forecast exists yet
+  const handleLoadDemoZones = useCallback(() => {
+    const demoData = normaliseForecastCollection(ENRICHED_SAMPLE_GEOJSON) as ForecastCollection;
+    setGeoData(demoData);
+    setForecastMeta({
+      status: 'fallback',
+      message: 'Showing offline demonstration zones (not live telemetry).',
+    });
+    setStatusDismissed(false);
   }, []);
 
   // Render GeoJSON risk polygons
@@ -447,13 +460,33 @@ export default function MapPage() {
       try {
         const rawData = await forecastApi.getCurrent();
         if (!isMounted) return;
+
         const normalised = normaliseForecastCollection(rawData) as ForecastCollection;
         setGeoData(normalised);
-      } catch (error) {
+
+        // Preserve additive back-compat guarantee from fire-risk-map-graceful-degradation.md:
+        // missing meta with present features is treated as live; empty features defaults to unavailable.
+        const resolvedMeta: ForecastMetaState = normalised.meta
+          ? normalised.meta
+          : normalised.features.length > 0
+            ? { status: 'live', stale_after_seconds: 900 }
+            : { status: 'unavailable', message: 'No forecast is available yet.' };
+
+        setForecastMeta(resolvedMeta);
+        setStatusDismissed(false);
+      } catch (error: any) {
         if (!isMounted) return;
         console.warn('Backend forecast API unavailable, rendering sample Victoria risk map:', error);
         const fallbackData = normaliseForecastCollection(ENRICHED_SAMPLE_GEOJSON) as ForecastCollection;
         setGeoData(fallbackData);
+        setForecastMeta({
+          status: 'fallback',
+          message:
+            error?.status === 503
+              ? 'Forecast data temporarily unavailable (503) — showing offline demonstration zones.'
+              : 'Backend API unreachable — showing offline demonstration zones.',
+        });
+        setStatusDismissed(false);
       }
     };
 
@@ -472,6 +505,13 @@ export default function MapPage() {
         const normalised = normaliseForecastCollection(raw) as ForecastCollection;
         if (!isMounted) return;
         setGeoData(normalised);
+        setForecastMeta(
+          normalised.meta || {
+            status: 'live',
+            age_seconds: 0,
+          }
+        );
+        setStatusDismissed(false);
       } catch (error) {
         console.error('WebSocket forecast payload error:', error);
       }
@@ -507,6 +547,13 @@ export default function MapPage() {
   );
   const primaryExtremeZone = extremeZones[0] || null;
 
+  const showStatusNotice =
+    !statusDismissed &&
+    forecastMeta &&
+    (forecastMeta.status === 'stale' ||
+      forecastMeta.status === 'unavailable' ||
+      forecastMeta.status === 'fallback');
+
   return (
     <Layout title="Fire Map" showTopbar={false}>
       <div className="map-page">
@@ -531,6 +578,44 @@ export default function MapPage() {
           }}
         />
 
+        {/* 2b. Graceful Degradation / Empty / Offline Fallback Status Banner */}
+        {showStatusNotice && (
+          <div
+            className={`forecast-status-banner status-${forecastMeta.status} ${
+              extremeZones.length > 0 ? 'below-critical' : ''
+            }`}
+            role="status"
+          >
+            <div className="forecast-status-text">
+              <strong>
+                {forecastMeta.status === 'stale' && 'Stale Forecast: '}
+                {forecastMeta.status === 'unavailable' && 'No Live Forecast: '}
+                {forecastMeta.status === 'fallback' && 'Demo Fallback Mode: '}
+              </strong>
+              <span>{forecastMeta.message}</span>
+            </div>
+            <div className="forecast-status-actions">
+              {forecastMeta.status === 'unavailable' && (
+                <button
+                  type="button"
+                  className="forecast-demo-btn"
+                  onClick={handleLoadDemoZones}
+                >
+                  Load Demo Zones
+                </button>
+              )}
+              <button
+                type="button"
+                className="forecast-dismiss-btn"
+                onClick={() => setStatusDismissed(true)}
+                aria-label="Dismiss forecast status notice"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 3. Floating Map Controls (Top Right) */}
         <MapControls
           onZoomIn={handleZoomIn}
@@ -544,6 +629,7 @@ export default function MapPage() {
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
           isConnected={isWsConnected}
+          forecastStatus={forecastMeta?.status}
         />
 
         {/* 4. Interactive Incident Detail Drawer */}
