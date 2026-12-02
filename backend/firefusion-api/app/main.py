@@ -5,8 +5,11 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.routers import forecast, hello, misinformation_controller
+from .config.config import environment
+from .internal.repositories.database import open_pool, close_pool
 from .internal.services.forecast_service import ForecastService
 from .internal.services.messaging_service import MessagingService
+from shared.tracing import setup_tracing
 
 
 @asynccontextmanager
@@ -14,6 +17,8 @@ async def init_lifespan_objects(app: FastAPI):
     # Kubernetes readiness must remain false until the application's
     # required startup dependencies have been successfully initialised.
     app.state.ready = False
+
+    await open_pool()
 
     # Initialise the messaging connection and forecasting service used
     # by the FireFusion API during its application lifecycle.
@@ -35,6 +40,7 @@ async def init_lifespan_objects(app: FastAPI):
         # and cleanly close the messaging connection.
         app.state.ready = False
         await messaging_service.close()
+        await close_pool()
 
 
 app = FastAPI(
