@@ -21,7 +21,7 @@ import forecastApi, {
 import ReconnectingWebSocket from 'reconnecting-websocket'
 
 // Import Leaflet
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 
@@ -260,12 +260,19 @@ export default function MapPage() {
     }
   };
 
-  // Focus a specific zone
-  const handleFocusZone = useCallback((zone: any) => {
+  // Focus a specific zone using normalised center or computed Leaflet bounds
+  const handleFocusZone = useCallback((zone: ZoneFeature | null) => {
     if (!mapRef.current || !zone) return;
     const center = zone.properties?.center;
     if (center && Array.isArray(center) && center.length === 2) {
       mapRef.current.flyTo([center[0], center[1]], 10, { duration: 1.0 });
+      return;
+    }
+
+    const tempLayer = L.geoJSON(zone as any);
+    const bounds = tempLayer.getBounds();
+    if (bounds.isValid()) {
+      mapRef.current.flyToBounds(bounds, { maxZoom: 11, duration: 1.0 });
     }
   }, []);
 
@@ -299,6 +306,8 @@ export default function MapPage() {
           setSelectedZone(feature);
           if (feature.properties?.center) {
             mapRef.current?.panTo(feature.properties.center);
+          } else if (layer.getBounds) {
+            mapRef.current?.panTo(layer.getBounds().getCenter());
           }
         });
 
@@ -491,8 +500,12 @@ export default function MapPage() {
     }
   }, [selectedRisks, forecastStep, geoData, renderGeoJSON]);
 
-  // Primary extreme zone helper for alert banner
-  const primaryExtremeZone = ENRICHED_SAMPLE_GEOJSON.features.find(f => f.properties.risk_factor === 1);
+  // Compute active extreme zones dynamically from current forecast data
+  const extremeZones = useMemo(
+    () => (geoData?.features || []).filter((f) => f.properties?.risk_factor === 1),
+    [geoData]
+  );
+  const primaryExtremeZone = extremeZones[0] || null;
 
   return (
     <Layout title="Fire Map" showTopbar={false}>
@@ -507,9 +520,9 @@ export default function MapPage() {
           }}
         />
 
-        {/* 2. Critical Alert Banner */}
+        {/* 2. Critical Alert Banner (driven by real forecast features) */}
         <CriticalAlertBanner
-          extremeZonesCount={1}
+          extremeZonesCount={extremeZones.length}
           onFocusCritical={() => {
             if (primaryExtremeZone) {
               setSelectedZone(primaryExtremeZone);
