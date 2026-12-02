@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Fire map layout — scoped to .map-page only.
  * Clean, modern, high-contrast Emergency Operations Center layout.
  * Zero-overlap HUD: 
@@ -307,6 +307,16 @@
   border-color: rgba(239, 68, 68, 0.3);
 }
 
+.map-live-badge.stale {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.map-live-badge.unavailable {
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
 .live-dot {
   width: 7px;
   height: 7px;
@@ -319,6 +329,17 @@
 .map-live-badge.offline .live-dot {
   background-color: #ef4444;
   box-shadow: 0 0 8px #ef4444;
+}
+
+.map-live-badge.stale .live-dot {
+  background-color: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+}
+
+.map-live-badge.unavailable .live-dot {
+  background-color: #94a3b8;
+  box-shadow: none;
+  animation: none;
 }
 
 @keyframes pulse-dot {
