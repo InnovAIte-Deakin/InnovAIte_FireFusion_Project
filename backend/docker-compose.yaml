@@ -102,14 +102,17 @@ services:
   broker: # message broker
     profiles: ["default", "aggregator", "firefusion"]
     image: rabbitmq:4.3-rc-management # image has mangement ui
+    environment:
+      RABBITMQ_ERLANG_COOKIE: firefusionlocalcookie
     ports:
       - 5672:5672
       - 15672:15672
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
       interval: 5s
-      timeout: 3s
-      retries: 5
+      timeout: 5s
+      retries: 10
+      start_period: 15s
 
   cache:
     profiles: ["default", "firefusion"]
