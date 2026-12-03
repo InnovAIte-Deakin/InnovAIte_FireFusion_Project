@@ -19,9 +19,9 @@ class AggregatorClient:
         ) as client:
 
             response = await client.get(
-                "/internal/data/fire-incidents",
-                params={"days": days}
-            )
+    "/internal/data/fire-incidents",
+    params={"days": days},
+    headers={"X-API-Key": environment.aggregator_api_key})
 
             response.raise_for_status()
 
@@ -42,9 +42,10 @@ class AggregatorClient:
         ) as client:
 
             response = await client.get(
-                "/internal/data/fire-risk-inputs",
-                params={"hours": hours}
-            )
+    "/internal/data/fire-risk-inputs",
+    params={"hours": hours},
+    headers={"X-API-Key": environment.aggregator_api_key}
+)
 
             response.raise_for_status()
 

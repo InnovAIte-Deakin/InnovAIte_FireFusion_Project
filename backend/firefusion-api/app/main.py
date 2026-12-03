@@ -4,9 +4,11 @@ from fastapi import FastAPI, HTTPException
 from prometheus_fastapi_instrumentator import Instrumentator
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.config.config import environment
 from app.routers import forecast, hello, misinformation_controller
 from .internal.services.forecast_service import ForecastService
 from .internal.services.messaging_service import MessagingService
+from shared.tracing import setup_tracing
 
 
 @asynccontextmanager
