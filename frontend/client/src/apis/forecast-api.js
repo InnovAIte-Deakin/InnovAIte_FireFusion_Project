@@ -3,6 +3,18 @@ import axiosClient from "./axios-client";
 const BASE_FORECAST_PATH = "/bushfire-forecast";
 
 /**
+ * Resolve the REST API base URL for bushfire forecast requests.
+ * Defaults to same-origin "/api" so deployed containers (where VITE_API_BASE_URL
+ * is unset) route through the host ingress/reverse proxy instead of localhost:8080,
+ * while preserving the VITE_API_BASE_URL override when explicitly configured.
+ */
+export function getForecastApiBaseUrl() {
+  const envApiBase =
+    typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE_URL;
+  return (envApiBase || "/api").replace(/\/+$/, "");
+}
+
+/**
  * Resolve the WebSocket endpoint URL for live bushfire forecast updates.
  * Supports explicit VITE_WS_URL, derivation from VITE_API_BASE_URL, or
  * same-origin /api/ws (used by Vite dev proxy and reverse-proxy ingress).
@@ -113,7 +125,10 @@ export const forecastApi = {
   /**
    * Fetch current bushfire risk polygons (GET /api/bushfire-forecast).
    */
-  getCurrent: () => axiosClient.get(BASE_FORECAST_PATH),
+  getCurrent: () =>
+    axiosClient.get(BASE_FORECAST_PATH, {
+      baseURL: getForecastApiBaseUrl(),
+    }),
 
   /**
    * Fetch the forecast that was active at or before a specific ISO timestamp
@@ -121,6 +136,7 @@ export const forecastApi = {
    */
   getAt: (timestamp) =>
     axiosClient.get(`${BASE_FORECAST_PATH}/at`, {
+      baseURL: getForecastApiBaseUrl(),
       params: {
         timestamp:
           timestamp instanceof Date ? timestamp.toISOString() : timestamp,
@@ -133,6 +149,7 @@ export const forecastApi = {
    */
   getHistory: ({ from, to, limit = 20 }) =>
     axiosClient.get(`${BASE_FORECAST_PATH}/history`, {
+      baseURL: getForecastApiBaseUrl(),
       params: {
         from: from instanceof Date ? from.toISOString() : from,
         to: to instanceof Date ? to.toISOString() : to,
