@@ -10,6 +10,7 @@ class Environment(BaseSettings):
 
     # Internal Backend service used to retrieve prepared DE records.
     aggregator_url: str = "http://aggregator-api:8080"
+    aggregator_api_key: str
 
     # AI Modelling service address.
     #
