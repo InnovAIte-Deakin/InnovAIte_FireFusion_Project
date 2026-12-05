@@ -180,17 +180,14 @@ jobs:
           - service: firefusion-api
             context: ./backend
             dockerfile: ./backend/firefusion-api/Dockerfile
-            image: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/firefusion-api
 
           - service: aggregator-api
             context: ./backend
             dockerfile: ./backend/aggregator-api/Dockerfile
-            image: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/aggregator-api
 
           - service: model-api
             context: ./backend/model-api
             dockerfile: ./backend/model-api/Dockerfile
-            image: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/model-api
 
     steps:
       - name: Checkout repository
@@ -210,7 +207,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ matrix.image }}
+          images: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ matrix.service }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha
