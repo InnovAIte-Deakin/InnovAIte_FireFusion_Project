@@ -166,3 +166,36 @@ a cache failure still raises rather than degrading. It also asserts
 `store_prediction()` writes `predictions:generated_at`, that the broadcast
 payload carries the same `meta` shape as the REST response, and that
 `meta` is omitted entirely (not sent as `null`) when unset.
+
+### Forecast staleness threshold validation
+
+The default freshness threshold is 46800 seconds (13 hours),
+based on the confirmed 12-hour prediction cadence and an
+additional 1-hour processing allowance.
+
+Automated tests verify the default configuration and the
+following forecast age boundaries:
+
+| Forecast age (seconds) | Expected status |
+|---|---|
+| 43200 | live |
+| 46799 | live |
+| 46800 | live |
+| 46801 | stale |
+| 50400 | stale |
+
+The boundary tests use a fixed UTC timestamp to ensure
+deterministic results without requiring running backend services.
+
+Run the targeted tests from the repository root:
+
+```bash
+python -m pytest backend/tests/test_graceful_degradation.py -v
+```
+
+With the local backend stack running, verify the configured
+threshold through the API integration tests:
+
+```bash
+python -m pytest backend/tests/integration/test_forecast_boundary.py -v
+```
