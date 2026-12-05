@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from sqlalchemy import text
 
 from db_connection import get_db_engine
+from transform_firms import parse_confidence, parse_utc_time
 
 
 # Bounding boxes use: west,south,east,north
@@ -30,15 +31,30 @@ CREATE TABLE IF NOT EXISTS "Fire_Events" (
     latitude DOUBLE PRECISION NOT NULL,
     longitude DOUBLE PRECISION NOT NULL,
     event_date DATE NOT NULL,
+    event_time_utc TIMESTAMPTZ NULL,
     confidence_score INTEGER,
+    confidence_rating VARCHAR(20) NULL,
     source_system VARCHAR(100) NOT NULL
 );
 """
 
+# Add the new columns to tables created before they existed.
+ADD_COLUMNS_SQL = [
+    'ALTER TABLE "Fire_Events" ADD COLUMN IF NOT EXISTS event_time_utc TIMESTAMPTZ NULL;',
+    'ALTER TABLE "Fire_Events" ADD COLUMN IF NOT EXISTS confidence_rating VARCHAR(20) NULL;'
+]
+
+# One row per detection, shared with load_to_postgres.py. event_time_utc is
+# part of the key so two detections at the same spot, day and confidence but
+# different UTC times are both kept. Replaces uq_fire_events_realtime, which
+# had no time and silently dropped the later detection.
+# NULLS NOT DISTINCT needs PostgreSQL 15+ (Supabase default).
+DROP_OLD_UNIQUE_INDEX_SQL = 'DROP INDEX IF EXISTS uq_fire_events_realtime;'
 
 CREATE_UNIQUE_INDEX_SQL = """
-CREATE UNIQUE INDEX IF NOT EXISTS uq_fire_events_realtime
-ON "Fire_Events" (latitude, longitude, event_date, confidence_score, source_system);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_fire_events_detection
+ON "Fire_Events" (latitude, longitude, event_date, event_time_utc, confidence_score, source_system)
+NULLS NOT DISTINCT;
 """
 
 
@@ -97,7 +113,9 @@ def transform_live_firms_data(
         "latitude",
         "longitude",
         "event_date",
+        "event_time_utc",
         "confidence_score",
+        "confidence_rating",
         "source_system"
     ]
 
@@ -114,26 +132,22 @@ def transform_live_firms_data(
 
     df["latitude"] = pd.to_numeric(df["latitude"], errors="coerce")
     df["longitude"] = pd.to_numeric(df["longitude"], errors="coerce")
-    df["event_date"] = pd.to_datetime(df["acq_date"], errors="coerce").dt.date
+    acq_date = pd.to_datetime(df["acq_date"], errors="coerce")
+    df["event_date"] = acq_date.dt.date
 
-    confidence_mapping = {
-        "l": 30,
-        "low": 30,
-        "n": 60,
-        "nominal": 60,
-        "h": 90,
-        "high": 90
-    }
+    # Same validation as the historical pipeline: letters are mapped to a
+    # score, and inf / out-of-range values become NaN instead of crashing.
+    df["confidence_score"] = parse_confidence(df["confidence"]).round()
+    df["confidence_rating"] = df["confidence"].astype(str).str.strip()
 
-    df["confidence_score"] = (
-        df["confidence"]
-        .astype(str)
-        .str.lower()
-        .map(confidence_mapping)
-        .fillna(pd.to_numeric(df["confidence"], errors="coerce"))
-    )
+    # Malformed acq_time (345.5, 2575, inf) leaves the time blank.
+    if "acq_time" in df.columns:
+        df["event_time_utc"] = parse_utc_time(acq_date, df["acq_time"])
+    else:
+        df["event_time_utc"] = pd.NaT
 
-    fire_df = pd.DataFrame()
+    df = df.reset_index(drop=True)
+    fire_df = pd.DataFrame(index=df.index)
 
     fire_df["weather_id"] = pd.Series([None] * len(df), dtype="Int64")
     fire_df["topo_id"] = pd.Series([None] * len(df), dtype="Int64")
@@ -143,6 +157,8 @@ def transform_live_firms_data(
     fire_df["latitude"] = df["latitude"]
     fire_df["longitude"] = df["longitude"]
     fire_df["event_date"] = df["event_date"]
+    fire_df["event_time_utc"] = df["event_time_utc"]
+    fire_df["confidence_rating"] = df["confidence_rating"]
     fire_df["confidence_score"] = pd.to_numeric(
         df["confidence_score"],
         errors="coerce"
@@ -156,12 +172,14 @@ def transform_live_firms_data(
 
     fire_df = fire_df[output_columns]
 
-    # Remove duplicate rows inside the API response before loading.
+    # Remove exact repeats inside the API response before loading. UTC time
+    # is part of the key so separate satellite passes are both kept.
     fire_df = fire_df.drop_duplicates(
         subset=[
             "latitude",
             "longitude",
             "event_date",
+            "event_time_utc",
             "confidence_score",
             "source_system"
         ]
@@ -182,6 +200,11 @@ def insert_live_fire_events(fire_df: pd.DataFrame) -> None:
     with engine.begin() as connection:
         connection.execute(text(CREATE_TABLE_SQL))
 
+        for add_column_sql in ADD_COLUMNS_SQL:
+            connection.execute(text(add_column_sql))
+
+        connection.execute(text(DROP_OLD_UNIQUE_INDEX_SQL))
+
         # Remove duplicate records already in the table so the unique index can be created.
         deduplicate_sql = """
         DELETE FROM "Fire_Events" a
@@ -190,7 +213,8 @@ def insert_live_fire_events(fire_df: pd.DataFrame) -> None:
         AND a.latitude = b.latitude
         AND a.longitude = b.longitude
         AND a.event_date = b.event_date
-        AND COALESCE(a.confidence_score, -1) = COALESCE(b.confidence_score, -1)
+        AND a.event_time_utc IS NOT DISTINCT FROM b.event_time_utc
+        AND a.confidence_score IS NOT DISTINCT FROM b.confidence_score
         AND a.source_system = b.source_system;
         """
 
@@ -221,7 +245,9 @@ def insert_live_fire_events(fire_df: pd.DataFrame) -> None:
             latitude,
             longitude,
             event_date,
+            event_time_utc,
             confidence_score,
+            confidence_rating,
             source_system
         )
         SELECT
@@ -236,13 +262,16 @@ def insert_live_fire_events(fire_df: pd.DataFrame) -> None:
             latitude,
             longitude,
             event_date,
+            event_time_utc,
             confidence_score,
+            confidence_rating,
             source_system
         FROM fire_events_staging
         ON CONFLICT (
             latitude,
             longitude,
             event_date,
+            event_time_utc,
             confidence_score,
             source_system
         )

@@ -9,7 +9,12 @@ Keeps every valid detection's confidence rating and UTC detection time:
   and the original rating is kept in `confidence_rating`.
 - Time: FIRMS gives `acq_time` as HHMM in UTC (e.g. 345 = 03:45). It is
   combined with `acq_date` into `event_time_utc` so a detection can be
-  checked against a forecast window (e.g. 12 hours).
+  checked against a forecast window (e.g. 12 hours). A malformed time
+  (345.5, inf, 2575) leaves `event_time_utc` blank but keeps the detection.
+- Invalid confidence values (inf, out of 0-100, text) are dropped with a
+  warning instead of stopping the export.
+- Exact repeats are removed, but detections at the same spot, day and
+  confidence are kept when their UTC times differ.
 
 Usage:
     python transform_firms.py [--input RAW_CSV] [--output PROCESSED_CSV]
@@ -18,6 +23,7 @@ Usage:
 import argparse
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -55,24 +61,34 @@ OUTPUT_COLUMNS = [
 
 
 def parse_confidence(confidence: pd.Series) -> pd.Series:
-    """Return a numeric score for MODIS numbers and VIIRS letters."""
+    """Return a numeric score for MODIS numbers and VIIRS letters.
+
+    Values that aren't a known letter or a finite number from 0 to 100
+    (e.g. "inf", "-5", "abc") become NaN instead of crashing the export.
+    """
     text = confidence.astype(str).str.strip().str.lower()
     mapped = text.map(CONFIDENCE_MAPPING)
-    numeric = pd.to_numeric(confidence, errors="coerce")
+    numeric = pd.to_numeric(confidence, errors="coerce").astype("float64")
+    numeric = numeric.where(np.isfinite(numeric) & numeric.between(0, 100))
     return mapped.fillna(numeric)
 
 
 def parse_utc_time(acq_date: pd.Series, acq_time: pd.Series) -> pd.Series:
-    """Combine acq_date and HHMM acq_time into a UTC timestamp."""
-    hhmm = (
-        pd.to_numeric(acq_time, errors="coerce")
-        .astype("Int64")
-        .astype(str)
-        .str.zfill(4)
+    """Combine acq_date and HHMM acq_time into a UTC timestamp.
+
+    acq_time must be a whole number from 0 to 2359 with minutes below 60.
+    Anything else (345.5, inf, 2575, -1, text) gives a blank timestamp,
+    but the detection itself is kept.
+    """
+    hhmm = pd.to_numeric(acq_time, errors="coerce").astype("float64")
+    hours = np.floor(hhmm / 100)
+    minutes = hhmm - hours * 100
+    valid = (
+        np.isfinite(hhmm)
+        & (hhmm == np.floor(hhmm))
+        & hhmm.between(0, 2359)
+        & (minutes < 60)
     )
-    hours = pd.to_numeric(hhmm.str[:2], errors="coerce")
-    minutes = pd.to_numeric(hhmm.str[2:], errors="coerce")
-    valid = hours.between(0, 23) & minutes.between(0, 59)
 
     timestamp = (
         acq_date
@@ -101,6 +117,10 @@ def transform_firms(df: pd.DataFrame) -> pd.DataFrame:
     df["confidence_rating"] = df["confidence"].astype(str).str.strip()
     df["confidence_score"] = parse_confidence(df["confidence"])
 
+    bad_confidence = df["confidence_score"].isna().sum()
+    if bad_confidence:
+        print(f"Warning: dropping {bad_confidence} detections with an invalid confidence value.")
+
     df = df.dropna(subset=["latitude", "longitude", "confidence_score"])
     print("Rows after cleaning:", len(df))
 
@@ -113,6 +133,16 @@ def transform_firms(df: pd.DataFrame) -> pd.DataFrame:
     missing_time = df["event_time_utc"].isna().sum()
     if missing_time:
         print(f"Warning: {missing_time} detections have no valid acq_time.")
+
+    # Drop exact repeats only. Detections at the same spot, day and
+    # confidence are kept when their UTC times differ (they are separate
+    # satellite passes). Matches the Fire_Events unique index in the loaders.
+    before = len(df)
+    df = df.drop_duplicates(
+        subset=["latitude", "longitude", "acq_date", "event_time_utc", "confidence_score"]
+    )
+    if before != len(df):
+        print(f"Removed {before - len(df)} exact duplicate detections.")
 
     # Reset the index so columns line up row-for-row in the new table.
     df = df.reset_index(drop=True)

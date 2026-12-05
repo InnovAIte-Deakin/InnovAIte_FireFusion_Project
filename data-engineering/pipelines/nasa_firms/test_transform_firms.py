@@ -97,3 +97,86 @@ def test_output_columns():
     raw = _raw([[-37.5, 145.2, "2020-01-04", 345, "n"]])
     out = transform_firms.transform_firms(raw)
     assert list(out.columns) == transform_firms.OUTPUT_COLUMNS
+
+
+# --- Review feedback on PR #288 -------------------------------------------
+
+import math
+
+import pytest
+
+
+@pytest.mark.parametrize(
+    "bad_time",
+    [345.5, math.inf, -math.inf, -1, 2400, 2575, 160, "abc", None],
+    ids=["fractional", "inf", "-inf", "negative", "2400", "2575",
+         "minutes-60", "text", "missing"],
+)
+def test_malformed_acq_time_keeps_detection_with_blank_time(bad_time):
+    """A malformed acq_time must not abort the export (lisaying83)."""
+    raw = _raw([
+        [-37.5, 145.2, "2020-01-04", bad_time, "n"],
+        [-37.6, 145.3, "2020-01-04", 345, "n"],
+    ])
+    out = transform_firms.transform_firms(raw)
+
+    assert len(out) == 2
+    assert pd.isna(out["event_time_utc"].iloc[0])
+    assert out["event_time_utc"].iloc[1] == "2020-01-04T03:45:00Z"
+
+
+def test_boundary_times_are_valid():
+    raw = _raw([
+        [-37.5, 145.2, "2020-01-04", 0, "n"],
+        [-37.6, 145.3, "2020-01-04", 2359.0, "n"],  # whole-number float
+    ])
+    out = transform_firms.transform_firms(raw)
+
+    assert out["event_time_utc"].tolist() == [
+        "2020-01-04T00:00:00Z",
+        "2020-01-04T23:59:00Z",
+    ]
+
+
+@pytest.mark.parametrize(
+    "bad_confidence",
+    ["inf", "-inf", math.inf, 150, -5, "abc", None],
+    ids=["inf-text", "-inf-text", "inf", "over-100", "negative", "text", "missing"],
+)
+def test_invalid_confidence_does_not_stop_export(bad_confidence):
+    """inf / out-of-range confidence is dropped instead of crashing (stefan-mcf)."""
+    raw = _raw([
+        [-37.5, 145.2, "2020-01-04", 345, bad_confidence],
+        [-37.6, 145.3, "2020-01-04", 400, "h"],
+    ])
+    out = transform_firms.transform_firms(raw)
+
+    assert len(out) == 1
+    assert out["confidence_rating"].tolist() == ["h"]
+    assert out["confidence_score"].tolist() == [90]
+
+
+def test_same_spot_day_confidence_different_times_both_kept():
+    """Separate satellite passes are separate detections (stefan-mcf)."""
+    raw = _raw([
+        [-37.5, 145.2, "2020-01-04", 345, "n"],
+        [-37.5, 145.2, "2020-01-04", 1530, "n"],
+    ])
+    out = transform_firms.transform_firms(raw)
+
+    assert len(out) == 2
+    assert out["event_time_utc"].tolist() == [
+        "2020-01-04T03:45:00Z",
+        "2020-01-04T15:30:00Z",
+    ]
+
+
+def test_exact_duplicate_detection_is_removed():
+    raw = _raw([
+        [-37.5, 145.2, "2020-01-04", 345, "n"],
+        [-37.5, 145.2, "2020-01-04", 345, "n"],
+    ])
+    out = transform_firms.transform_firms(raw)
+
+    assert len(out) == 1
+    assert out["event_id"].tolist() == [1]

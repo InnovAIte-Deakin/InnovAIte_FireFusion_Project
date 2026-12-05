@@ -27,6 +27,19 @@ ADD_COLUMNS_SQL = [
     'ALTER TABLE "Fire_Events" ADD COLUMN IF NOT EXISTS confidence_rating VARCHAR(20) NULL;'
 ]
 
+# One row per detection. event_time_utc is part of the key so two
+# detections at the same spot, day and confidence but different UTC times
+# are both kept. The realtime loader (realtime_ingest_firms.py) uses the same
+# index, replacing the older uq_fire_events_realtime index that had no time.
+# NULLS NOT DISTINCT needs PostgreSQL 15+ (Supabase default).
+DROP_OLD_UNIQUE_INDEX_SQL = 'DROP INDEX IF EXISTS uq_fire_events_realtime;'
+
+CREATE_UNIQUE_INDEX_SQL = """
+CREATE UNIQUE INDEX IF NOT EXISTS uq_fire_events_detection
+ON "Fire_Events" (latitude, longitude, event_date, event_time_utc, confidence_score, source_system)
+NULLS NOT DISTINCT;
+"""
+
 CREATE_INDEXES_SQL = [
     'CREATE INDEX IF NOT EXISTS idx_fire_events_latitude ON "Fire_Events" (latitude);',
     'CREATE INDEX IF NOT EXISTS idx_fire_events_longitude ON "Fire_Events" (longitude);',
@@ -62,6 +75,7 @@ def load_fire_events():
         for add_column_sql in ADD_COLUMNS_SQL:
             connection.execute(text(add_column_sql))
 
+        connection.execute(text(DROP_OLD_UNIQUE_INDEX_SQL))
         connection.execute(text('TRUNCATE TABLE "Fire_Events";'))
 
         df.to_sql(
@@ -71,6 +85,8 @@ def load_fire_events():
             index=False,
             method="multi"
         )
+
+        connection.execute(text(CREATE_UNIQUE_INDEX_SQL))
 
         for index_sql in CREATE_INDEXES_SQL:
             connection.execute(text(index_sql))
