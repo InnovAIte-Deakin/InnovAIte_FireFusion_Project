@@ -14,9 +14,30 @@ CREATE TABLE IF NOT EXISTS "Fire_Events" (
     latitude DOUBLE PRECISION NOT NULL,
     longitude DOUBLE PRECISION NOT NULL,
     event_date DATE NOT NULL,
+    event_time_utc TIMESTAMPTZ NULL,
     confidence_score INTEGER,
+    confidence_rating VARCHAR(20) NULL,
     source_system VARCHAR(100) NOT NULL
 );
+"""
+
+# Add the new columns to tables created before they existed.
+ADD_COLUMNS_SQL = [
+    'ALTER TABLE "Fire_Events" ADD COLUMN IF NOT EXISTS event_time_utc TIMESTAMPTZ NULL;',
+    'ALTER TABLE "Fire_Events" ADD COLUMN IF NOT EXISTS confidence_rating VARCHAR(20) NULL;'
+]
+
+# One row per detection. event_time_utc is part of the key so two
+# detections at the same spot, day and confidence but different UTC times
+# are both kept. The realtime loader (realtime_ingest_firms.py) uses the same
+# index, replacing the older uq_fire_events_realtime index that had no time.
+# NULLS NOT DISTINCT needs PostgreSQL 15+ (Supabase default).
+DROP_OLD_UNIQUE_INDEX_SQL = 'DROP INDEX IF EXISTS uq_fire_events_realtime;'
+
+CREATE_UNIQUE_INDEX_SQL = """
+CREATE UNIQUE INDEX IF NOT EXISTS uq_fire_events_detection
+ON "Fire_Events" (latitude, longitude, event_date, event_time_utc, confidence_score, source_system)
+NULLS NOT DISTINCT;
 """
 
 CREATE_INDEXES_SQL = [
@@ -39,6 +60,10 @@ def load_fire_events():
     df["latitude"] = pd.to_numeric(df["latitude"], errors="coerce")
     df["longitude"] = pd.to_numeric(df["longitude"], errors="coerce")
     df["event_date"] = pd.to_datetime(df["event_date"], errors="coerce").dt.date
+    if "event_time_utc" in df.columns:
+        df["event_time_utc"] = pd.to_datetime(df["event_time_utc"], errors="coerce", utc=True)
+    if "confidence_rating" in df.columns:
+        df["confidence_rating"] = df["confidence_rating"].astype("string")
     df["confidence_score"] = pd.to_numeric(df["confidence_score"], errors="coerce").astype("Int64")
     df["source_system"] = df["source_system"].fillna("NASA FIRMS")
 
@@ -47,6 +72,10 @@ def load_fire_events():
     with engine.begin() as connection:
         connection.execute(text(CREATE_TABLE_SQL))
 
+        for add_column_sql in ADD_COLUMNS_SQL:
+            connection.execute(text(add_column_sql))
+
+        connection.execute(text(DROP_OLD_UNIQUE_INDEX_SQL))
         connection.execute(text('TRUNCATE TABLE "Fire_Events";'))
 
         df.to_sql(
@@ -56,6 +85,8 @@ def load_fire_events():
             index=False,
             method="multi"
         )
+
+        connection.execute(text(CREATE_UNIQUE_INDEX_SQL))
 
         for index_sql in CREATE_INDEXES_SQL:
             connection.execute(text(index_sql))
