@@ -1,7 +1,5 @@
 # Tuning and Tracking Approach
 
-**Planner task:** [[Tuning Setup | Internal] Evaluate & select tuning workflow](https://planner.cloud.microsoft/ui/web/v1/plan/H6UJiW7Qd0-pqy0lPXGgZ8gADBxI/view/board/task/EV0ZQI-Da0SV5xDei9fFOsgAJ24F?tid=d02378ec-1688-46d5-8540-1c28b5f470f6)
-
 > **Status:** Planned, not yet implemented. Implementation is tracked on the Planner card "[Tuning Trials | Internal] Configure tuning script & run 2 short validation trials". This doc will be updated once tracking is in place.
 
 ## Decision
