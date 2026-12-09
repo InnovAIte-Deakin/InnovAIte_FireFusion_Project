@@ -282,7 +282,7 @@ def main():
     parser.add_argument("--weather", type=Path, default=ROOT / "forecaster_test_data.csv")
     parser.add_argument("--satellite", type=Path, default=ROOT / "historic_fire/unified_fire_data"
                         / "satellite_detections_within_fires.csv")
-    # November and April seems to be the best season
+    # November-April seems to be the best season
     parser.add_argument("--season-months", type=int, nargs="+", default=[11, 12, 1, 2, 3, 4],
                         choices=range(1, 13))
     parser.add_argument("--districts", type=Path, help="CFA district polygons in WGS84 GeoJSON")
