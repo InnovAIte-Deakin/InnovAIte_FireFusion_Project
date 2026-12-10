@@ -11,6 +11,7 @@ Usage:
 
 import json
 import os
+from dataclasses import dataclass
 import numpy as np
 import optuna
 import torch
@@ -35,6 +36,40 @@ from .ts_convlstm_forecaster_train import (
 N_TRIALS = 30
 TRIAL_EPOCHS = 15
 PATIENCE = 5
+
+
+@dataclass
+class TrialConfig:
+    """
+    Settings for one tuning trial: what to train and how to train it.
+
+    Defaults match the T3 tuning plan's fixed values and the current defaults
+    in ForecasterConfig and the loss classes, so only the tuned settings need
+    to be passed in.
+    """
+    # What to train
+    variant: str = "baseline"           # "baseline", "bilstm", "biconvlstm" or "attention"
+    loss: str = "tversky"               # "tversky", "focal" or "bce" (weighted BCE)
+
+    # Tuned for every variant
+    learning_rate: float = 1e-3
+    batch_size: int = 4
+
+    # Loss settings (only the chosen loss's setting is tuned)
+    tversky_alpha: float = 0.3          # beta is always 1 - alpha
+    focal_gamma: float = 2.0            # weighted BCE always uses gamma = 0
+    focal_alpha: float = 0.85           # also weighted BCE's alpha
+
+    # Variant settings (only the chosen variant's setting is tuned)
+    bilstm_hidden_size: int = 8
+    biconvlstm_hidden_size: int = 8
+    footprint: int = 7
+
+    # Fixed during tuning
+    input_steps: int = 30
+    hidden_size_1: int = 32
+    hidden_size_2: int = 16
+    dropout: float = 0.2
 
 
 def prepare_data():
