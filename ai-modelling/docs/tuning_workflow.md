@@ -20,7 +20,12 @@ What gets tuned, the search spaces and the GPU budget are set out in the [T3 tun
 1. `prepare_data()` loads, splits and scales the data once per study.
 2. Optuna's TPE sampler picks a config for each trial, as set out in the plan.
 3. `train_and_evaluate(config)` in `tune_convlstm.py` trains one model and returns its validation scores. It never touches the test set.
-4. A per-epoch callback reports validation PR-AUC to Optuna, which prunes weak trials after epoch 25, and logs the same values to W&B.
+4. Validation PR-AUC is calculated every epoch and drives every stopping decision, so they all match the score the study maximises:
+   - **Pruning:** a per-epoch callback reports it to Optuna with `trial.report()`, and `MedianPruner(n_warmup_steps=25)` prunes weak trials from epoch 25.
+   - **Early stopping:** patience 10, with the counter running from epoch 1, but a trial can only stop from epoch 25 onwards (a minimum-epoch floor). Trials run for up to 40 epochs.
+   - **Best epoch:** the epoch with the highest validation PR-AUC. Its scores are the trial's result.
+
+   The same callback logs these values to W&B.
 5. Each trial becomes one W&B run with its full config attached. Runs are grouped by study (loss comparison, then one group per variant).
 
 **Logged per run:** the config; the dataset version and input features; training loss and validation PR-AUC for each epoch; the `compute_metrics()` output (`pr_auc`, `f2`, `precision`, `recall`, `threshold`, `tp`/`fp`/`fn`); and `best_epoch` and `runtime_min`. The persistence F2 is logged with each study as the bar to beat. Total `runtime_min` shows GPU hours used against the 200-hour budget.
@@ -68,7 +73,8 @@ The Misinformation stream's Hugging Face training can log to the same W&B accoun
 These sit alongside the script changes in the tuning plan:
 
 - Add an `on_epoch_end` callback to `train_and_evaluate(config)` that reports validation PR-AUC to Optuna and logs to W&B.
-- Report validation PR-AUC to Optuna each epoch, not validation loss, so pruning compares trials on the same score the study maximises.
+- Use validation PR-AUC, not validation loss, for pruning, patience and choosing the best epoch, so all three match the score the study maximises.
+- Apply the minimum-epoch floor: the patience counter runs from epoch 1, but neither pruning nor early stopping can end a trial before epoch 25.
 - Log one W&B run per trial, grouped by study, with config, dataset version, metrics, `best_epoch` and `runtime_min`.
 - Log the persistence F2 with each study.
 - Make W&B optional, so the script runs without a login.
