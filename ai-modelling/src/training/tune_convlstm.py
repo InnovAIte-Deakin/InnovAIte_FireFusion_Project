@@ -18,6 +18,7 @@ import torch
 from torch.utils.data import DataLoader
 from sklearn.preprocessing import StandardScaler
 from ..models.bushfire.ts_convlstm_forecaster import ForecasterConfig, MultivariateTSForecaster
+from ..evaluation.metrics import compute_metrics, find_best_threshold, flatten_valid
 from .ts_convlstm_forecaster_train import (
     DATA_PATH,
     LABEL_PATH,
@@ -31,6 +32,7 @@ from .ts_convlstm_forecaster_train import (
     load_and_format_label_grid,
     train_one_epoch,
     evaluate,
+    predict,
 )
 
 N_TRIALS = 30
@@ -124,6 +126,9 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
     tuning and for final training. Progress is passed to on_epoch_end, if
     given, after every epoch. The test split is never used.
 
+    Each epoch is scored on validation PR-AUC, which can be compared across
+    losses, unlike the loss value itself.
+
     Inputs:
         cfg (TrialConfig): settings for this run
         data (dict): output of prepare_data()
@@ -131,7 +136,8 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
             after every epoch, where metrics is a dict of that epoch's values
 
     Outputs:
-        dict: best_val_loss and the epoch it was reached (best_epoch)
+        dict: best_val_pr_auc, the epoch it was reached (best_epoch), and the
+            F2 and threshold at that epoch (best_f2, best_threshold)
     """
     train_ds = GriddedTimeSeriesDataset(data["train_input"], data["train_labels"], cfg.input_steps, HORIZON)
     val_ds = GriddedTimeSeriesDataset(data["val_input"], data["val_labels"], cfg.input_steps, HORIZON)
@@ -161,16 +167,33 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
     ).to(DEVICE)
     optimizer = torch.optim.Adam(model.parameters(), lr=cfg.learning_rate)
 
-    best_val_loss = float("inf")
+    valid_mask = data["valid_mask_tensor"].numpy()
+
+    # Start at -inf and compare with > because higher PR-AUC is better (flip both if scoring on a loss)
+    best_val_pr_auc = float("-inf")
     best_epoch = 0
+    best_f2 = None
+    best_threshold = None
     patience_counter = 0
     for epoch in range(1, TRIAL_EPOCHS + 1):
         train_loss = train_one_epoch(model, train_loader, criterion, optimizer, DEVICE)
         val_loss = evaluate(model, val_loader, criterion, DEVICE)
 
-        if val_loss < best_val_loss:
-            best_val_loss = val_loss
+        # Unpack predict() as (y_prob, y_true): it returns probabilities first, but metrics.py takes labels first
+        y_prob, y_true = predict(model, val_loader, DEVICE)
+        y_true, y_prob = flatten_valid(y_true, y_prob, valid_mask)
+        threshold, _ = find_best_threshold(y_true, y_prob)
+        scores = compute_metrics(y_true, y_prob, threshold)
+        if scores["degenerate"]:
+            raise ValueError("Validation split has only one class, so PR-AUC is undefined.")
+        val_pr_auc = scores["pr_auc"]
+
+        # See the -inf note above
+        if val_pr_auc > best_val_pr_auc:
+            best_val_pr_auc = val_pr_auc
             best_epoch = epoch
+            best_f2 = scores["f2"]
+            best_threshold = threshold
             patience_counter = 0
         else:
             patience_counter += 1
@@ -179,13 +202,20 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
             on_epoch_end(epoch, {
                 "train_loss": train_loss,
                 "val_loss": val_loss,
-                "best_val_loss": best_val_loss,
+                "val_pr_auc": val_pr_auc,
+                "val_f2": scores["f2"],
+                "best_val_pr_auc": best_val_pr_auc,
             })
 
         if patience_counter >= PATIENCE:
             break
 
-    return {"best_val_loss": best_val_loss, "best_epoch": best_epoch}
+    return {
+        "best_val_pr_auc": best_val_pr_auc,
+        "best_epoch": best_epoch,
+        "best_f2": best_f2,
+        "best_threshold": best_threshold,
+    }
 
 
 def objective(trial, data):
@@ -200,22 +230,24 @@ def objective(trial, data):
     )
 
     def on_epoch_end(epoch, metrics):
-        trial.report(metrics["val_loss"], epoch)
+        # Report the same metric that objective returns (PR-AUC), or pruning and ranking will disagree
+        trial.report(metrics["val_pr_auc"], epoch)
         if trial.should_prune():
             raise optuna.TrialPruned()
 
     result = train_and_evaluate(cfg, data, on_epoch_end=on_epoch_end)
-    return result["best_val_loss"]
+    return result["best_val_pr_auc"]
 
 
 def main():
     print("Using device:", DEVICE)
     data = prepare_data()
 
-    study = optuna.create_study(direction="minimize", pruner=optuna.pruners.MedianPruner())
+    # Keep "maximize" while scoring on PR-AUC: "minimize" would silently search for the worst settings
+    study = optuna.create_study(direction="maximize", pruner=optuna.pruners.MedianPruner())
     study.optimize(lambda trial: objective(trial, data), n_trials=N_TRIALS)
 
-    print("\nBest val Tversky loss:", study.best_value)
+    print("\nBest val PR-AUC:", study.best_value)
     print("Best params:")
     for k, v in study.best_params.items():
         print(f"  {k}: {v}")
