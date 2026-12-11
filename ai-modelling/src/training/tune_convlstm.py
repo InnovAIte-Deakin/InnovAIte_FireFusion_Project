@@ -116,54 +116,96 @@ def prepare_data():
     }
 
 
-def objective(trial, data):
-    hidden_size_1 = trial.suggest_int("hidden_size_1", 16, 64, step=16)
-    hidden_size_2 = trial.suggest_int("hidden_size_2", 8, 32, step=8)
-    dropout = trial.suggest_float("dropout", 0.0, 0.5)
-    learning_rate = trial.suggest_float("learning_rate", 1e-4, 1e-2, log=True)
-    batch_size = trial.suggest_categorical("batch_size", [4, 8, 16, 32])
-    tversky_alpha = trial.suggest_float("tversky_alpha", 0.1, 0.5)
-    input_steps = trial.suggest_int("input_steps", 10, 40, step=5)
+def train_and_evaluate(cfg, data, on_epoch_end=None):
+    """
+    Train one model with the given settings and score it on the validation split.
 
-    train_ds = GriddedTimeSeriesDataset(data["train_input"], data["train_labels"], input_steps, HORIZON)
-    val_ds = GriddedTimeSeriesDataset(data["val_input"], data["val_labels"], input_steps, HORIZON)
+    Knows nothing about Optuna or W&B, so the same function can be used for
+    tuning and for final training. Progress is passed to on_epoch_end, if
+    given, after every epoch. The test split is never used.
+
+    Inputs:
+        cfg (TrialConfig): settings for this run
+        data (dict): output of prepare_data()
+        on_epoch_end (callable, optional): called as on_epoch_end(epoch, metrics)
+            after every epoch, where metrics is a dict of that epoch's values
+
+    Outputs:
+        dict: best_val_loss and the epoch it was reached (best_epoch)
+    """
+    train_ds = GriddedTimeSeriesDataset(data["train_input"], data["train_labels"], cfg.input_steps, HORIZON)
+    val_ds = GriddedTimeSeriesDataset(data["val_input"], data["val_labels"], cfg.input_steps, HORIZON)
+
     if len(train_ds) == 0 or len(val_ds) == 0:
-        raise optuna.TrialPruned("Not enough timesteps for this input_steps value.")
+        raise ValueError(f"Not enough timesteps for input_steps={cfg.input_steps}.")
 
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
-    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
+    train_loader = DataLoader(train_ds, batch_size=cfg.batch_size, shuffle=True)
+    val_loader = DataLoader(val_ds, batch_size=cfg.batch_size, shuffle=False)
 
-    config = ForecasterConfig(
+    model_config = ForecasterConfig(
         input_channels=data["n_features"] + 1,
         horizon=HORIZON,
         output_channels=1,
-        hidden_size_1=hidden_size_1,
-        hidden_size_2=hidden_size_2,
-        dropout=dropout,
+        hidden_size_1=cfg.hidden_size_1,
+        hidden_size_2=cfg.hidden_size_2,
+        dropout=cfg.dropout,
         attention="none",
         use_bilstm=False,
         use_biconvlstm=False,
     )
-    model = MultivariateTSForecaster(config).to(DEVICE)
-    criterion = MaskedTverskyLoss(data["valid_mask_tensor"], alpha=tversky_alpha, beta=1 - tversky_alpha).to(DEVICE)
-    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+    model = MultivariateTSForecaster(model_config).to(DEVICE)
+    criterion = MaskedTverskyLoss(
+        data["valid_mask_tensor"],
+        alpha=cfg.tversky_alpha,
+        beta=1 - cfg.tversky_alpha,
+    ).to(DEVICE)
+    optimizer = torch.optim.Adam(model.parameters(), lr=cfg.learning_rate)
 
     best_val_loss = float("inf")
+    best_epoch = 0
     patience_counter = 0
     for epoch in range(1, TRIAL_EPOCHS + 1):
-        train_one_epoch(model, train_loader, criterion, optimizer, DEVICE)
+        train_loss = train_one_epoch(model, train_loader, criterion, optimizer, DEVICE)
         val_loss = evaluate(model, val_loader, criterion, DEVICE)
 
-        best_val_loss = min(best_val_loss, val_loss)
-        patience_counter = 0 if val_loss == best_val_loss else patience_counter + 1
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
+            best_epoch = epoch
+            patience_counter = 0
+        else:
+            patience_counter += 1
 
-        trial.report(val_loss, epoch)
-        if trial.should_prune():
-            raise optuna.TrialPruned()
+        if on_epoch_end is not None:
+            on_epoch_end(epoch, {
+                "train_loss": train_loss,
+                "val_loss": val_loss,
+                "best_val_loss": best_val_loss,
+            })
+
         if patience_counter >= PATIENCE:
             break
 
-    return best_val_loss
+    return {"best_val_loss": best_val_loss, "best_epoch": best_epoch}
+
+
+def objective(trial, data):
+    cfg = TrialConfig(
+        hidden_size_1=trial.suggest_int("hidden_size_1", 16, 64, step=16),
+        hidden_size_2=trial.suggest_int("hidden_size_2", 8, 32, step=8),
+        dropout=trial.suggest_float("dropout", 0.0, 0.5),
+        learning_rate=trial.suggest_float("learning_rate", 1e-4, 1e-2, log=True),
+        batch_size=trial.suggest_categorical("batch_size", [4, 8, 16, 32]),
+        tversky_alpha=trial.suggest_float("tversky_alpha", 0.1, 0.5),
+        input_steps=trial.suggest_int("input_steps", 10, 40, step=5),
+    )
+
+    def on_epoch_end(epoch, metrics):
+        trial.report(metrics["val_loss"], epoch)
+        if trial.should_prune():
+            raise optuna.TrialPruned()
+
+    result = train_and_evaluate(cfg, data, on_epoch_end=on_epoch_end)
+    return result["best_val_loss"]
 
 
 def main():
