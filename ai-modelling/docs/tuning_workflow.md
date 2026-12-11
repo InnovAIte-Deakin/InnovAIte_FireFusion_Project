@@ -65,8 +65,11 @@ The Misinformation stream's Hugging Face training can log to the same W&B accoun
 
 ## Options considered
 
-- **W&B Sweeps:** would mean rewriting the search as a sweep config and agent, replacing Optuna's TPE sampler and pruning set out in the plan. It offers no benefit over Optuna + W&B for our setup.
-- **Vertex AI (Vizier + Experiments):** native to GCP, but needs training containerised and run as custom jobs, is pay-per-use on top of our allocation, ties tuning to GCP so local smoke tests can't run the same way, and is weaker for comparing trials.
+| Option | Changes needed | Search and pruning | Local smoke tests | Comparing trials | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| **Optuna + W&B** (chosen) | Add tracking to the existing Optuna script | Keeps the plan's TPE sampler and pruning | Yes, same script locally and on GCP | W&B runs table and charts | Chosen |
+| **W&B Sweeps** | Rewrite the search as a sweep config and agent | Replaces Optuna's TPE sampler and pruning | Yes | Same as Optuna + W&B | No benefit over Optuna + W&B for our setup |
+| **Vertex AI (Vizier + Experiments)** | Containerise training and run as custom jobs | Replaced by Vizier | No, tied to GCP | Weaker | Pay-per-use on top of our allocation, and harder to test locally |
 
 ## Tracking changes to the script
 
