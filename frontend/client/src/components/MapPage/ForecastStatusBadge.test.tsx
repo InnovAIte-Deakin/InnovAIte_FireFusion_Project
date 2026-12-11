@@ -29,7 +29,6 @@ describe('ForecastStatusBadge: every state has words, not just colour', () => {
     ['loading', 'Loading forecast'],
     ['live', 'Live'],
     ['stale', 'Stale'],
-    ['sample', 'Sample data (not live)'],
     ['unverified', 'Freshness unverified'],
     ['unavailable', 'Forecast unavailable'],
   ] as const)('%s shows "%s"', (status, label) => {
@@ -79,9 +78,10 @@ describe('ForecastStatusBadge: backend message and age', () => {
     show('unavailable')
     expect(badge()).toHaveTextContent('could not be loaded')
   })
-  it('sample says the areas are examples', () => {
-    show('sample')
-    expect(badge()).toHaveTextContent('examples, not a real forecast')
+  it('loading says it is waiting for the server and mentions no example areas', () => {
+    show('loading')
+    expect(badge()).toHaveTextContent('Waiting for the forecast')
+    expect(badge()).not.toHaveTextContent(/example|sample/i)
   })
   it('never contains a fixed hour limit', () => {
     show('stale', { status: 'stale', age_seconds: 4000, stale_after_seconds: 900 })
@@ -90,7 +90,7 @@ describe('ForecastStatusBadge: backend message and age', () => {
 })
 
 describe('ForecastStatusBadge: Try again button', () => {
-  it.each(['unavailable', 'sample'] as const)('is offered when %s', async (status) => {
+  it.each(['unavailable'] as const)('is offered when %s', async (status) => {
     const onRetry = vi.fn()
     show(status, null, { onRetry })
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))

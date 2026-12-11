@@ -10,7 +10,6 @@ export type ForecastStatus =
   | 'live' // backend says live, and it is still inside its freshness window
   | 'stale' // backend says stale, or a live forecast has aged out while the page was open
   | 'unavailable' // backend says there is no forecast, or the forecast has no areas
-  | 'sample' // the page is showing its own built-in example areas, NOT a real forecast
   | 'unverified' // we cannot prove how fresh it is, so we never call it live
 
 // The `meta` block sent by the backend. Fields are optional because the backend omits
@@ -25,7 +24,7 @@ export interface ForecastMeta {
 
 export interface StatusInput {
   loading: boolean
-  usingSample: boolean // true when the page fell back to its built-in example areas
+  failed: boolean // true when the forecast request failed or the answer was not a forecast
   empty: boolean // true when the forecast has no areas
   meta: ForecastMeta | null | undefined
   receivedAt: number | null // browser time (ms) when the forecast arrived
@@ -54,7 +53,7 @@ export function ageSecondsNow(
 
 export function getForecastStatus({
   loading,
-  usingSample,
+  failed,
   empty,
   meta,
   receivedAt,
@@ -62,8 +61,8 @@ export function getForecastStatus({
 }: StatusInput): ForecastStatus {
   if (loading) return 'loading'
 
-  // The page is showing its own example areas. That is never a live forecast.
-  if (usingSample) return 'sample'
+  // The request failed, so there is no forecast to show. The page never shows example areas.
+  if (failed) return 'unavailable'
 
   // A forecast with no areas gives the user nothing to act on.
   if (empty) return 'unavailable'

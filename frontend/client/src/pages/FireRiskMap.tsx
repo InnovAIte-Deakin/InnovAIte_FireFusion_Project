@@ -10,7 +10,9 @@ import CriticalAlertBanner from '../components/MapPage/CriticalAlertBanner'
 import ForecastTimeline from '../components/MapPage/ForecastTimeline'
 import SituationReportModal from '../components/MapPage/SituationReportModal'
 import ForecastStatusBadge from '../components/MapPage/ForecastStatusBadge'
-import { getForecastStatus } from '../utils/forecastStatus'
+import { ageSecondsNow, formatAge, getForecastStatus } from '../utils/forecastStatus'
+import { getFeatures, getRisk, getZoneCenter } from '../utils/zones'
+import type { ForecastZone } from '../utils/zones'
 import type { ForecastMeta } from '../utils/forecastStatus'
 
 // Import Layout
@@ -24,87 +26,8 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 
-interface ZoneFeature {
-  type: "Feature";
-  properties: {
-    id?: string;
-    name?: string;
-    risk_factor: number;
-    center?: [number, number];
-    containment?: number;
-    areaHa?: number;
-  };
-  geometry: {
-    type: "Polygon";
-    coordinates: number[][][];
-  };
-}
-
-const ENRICHED_SAMPLE_GEOJSON: { type: "FeatureCollection"; features: ZoneFeature[] } = {
-  type: "FeatureCollection",
-  features: [
-    {
-      type: "Feature",
-      properties: {
-        id: "VIC-ALP-01",
-        name: "Alpine National Park East Sector",
-        risk_factor: 1,
-        center: [-37.42, 147.53],
-        containment: 15,
-        areaHa: 4850
-      },
-      geometry: {
-        type: "Polygon",
-        coordinates: [[[147.15, -37.56], [147.72, -37.74], [147.91, -37.25], [147.38, -37.11], [147.15, -37.56]]]
-      }
-    },
-    {
-      type: "Feature",
-      properties: {
-        id: "VIC-GRM-02",
-        name: "Grampians (Gariwerd) West Sector",
-        risk_factor: 2,
-        center: [-37.14, 142.47],
-        containment: 42,
-        areaHa: 2100
-      },
-      geometry: {
-        type: "Polygon",
-        coordinates: [[[142.15, -37.16], [142.62, -37.44], [142.81, -37.05], [142.38, -36.91], [142.15, -37.16]]]
-      }
-    },
-    {
-      type: "Feature",
-      properties: {
-        id: "VIC-YRA-03",
-        name: "Yarra Ranges Eastern Flank",
-        risk_factor: 3,
-        center: [-37.74, 145.39],
-        containment: 78,
-        areaHa: 650
-      },
-      geometry: {
-        type: "Polygon",
-        coordinates: [[[145.15, -37.86], [145.42, -37.94], [145.61, -37.65], [145.28, -37.51], [145.15, -37.86]]]
-      }
-    },
-    {
-      type: "Feature",
-      properties: {
-        id: "VIC-OTW-04",
-        name: "Otway Coastal Ridge Sector",
-        risk_factor: 4,
-        center: [-38.09, 143.84],
-        containment: 96,
-        areaHa: 180
-      },
-      geometry: {
-        type: "Polygon",
-        coordinates: [[[143.55, -38.12], [143.92, -38.31], [144.11, -38.05], [143.78, -37.88], [143.55, -38.12]]]
-      }
-    }
-  ]
-};
+// An empty forecast. The page never shows made-up areas: until the server answers there is nothing to draw.
+const EMPTY_FORECAST = { type: 'FeatureCollection', features: [] as ForecastZone[] };
 
 // Basemap Tile Providers
 const BASEMAP_TILES = {
@@ -134,34 +57,31 @@ const getRiskColor = (risk: number) => {
   }
 };
 
+const STATUS_LABELS: Record<string, string> = {
+  loading: 'Loading forecast',
+  live: 'Live',
+  stale: 'Stale (the forecast may be out of date)',
+  unavailable: 'Forecast unavailable',
+  unverified: 'Freshness unverified',
+};
+
 export default function MapPage() {
   const mapRef = useRef<L.Map | null>(null);
   const baseTileRef = useRef<L.TileLayer | null>(null);
   const geoJsonLayerRef = useRef<L.GeoJSON | null>(null);
 
-  // Overlay Layer Groups
-  const hotspotsLayerGroupRef = useRef<L.LayerGroup | null>(null);
-  const windLayerGroupRef = useRef<L.LayerGroup | null>(null);
-  const sheltersLayerGroupRef = useRef<L.LayerGroup | null>(null);
-
   // State Management
   const [currentBasemap, setCurrentBasemap] = useState<'street' | 'dark' | 'satellite'>('street');
-  const [selectedZone, setSelectedZone] = useState<ZoneFeature | null>(null);
+  const [selectedZone, setSelectedZone] = useState<ForecastZone | null>(null);
   const [selectedRisks, setSelectedRisks] = useState<number[]>([1, 2, 3, 4, 5]);
-  const [activeLayers, setActiveLayers] = useState({
-    hotspots: true,
-    wind: true,
-    shelters: true
-  });
-  const [forecastStep, setForecastStep] = useState<number>(0);
-  const [isWsConnected, setIsWsConnected] = useState<boolean>(true);
+  const [isWsConnected, setIsWsConnected] = useState<boolean>(false);
   const [isSitrepOpen, setIsSitrepOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [geoData, setGeoData] = useState<any>(ENRICHED_SAMPLE_GEOJSON);
+  const [geoData, setGeoData] = useState<any>(EMPTY_FORECAST);
 
   // Forecast freshness (the backend sends it in the `meta` block)
   const [forecastLoading, setForecastLoading] = useState<boolean>(true);
-  const [usingSample, setUsingSample] = useState<boolean>(true); // true until a real forecast arrives
+  const [forecastFailed, setForecastFailed] = useState<boolean>(false);
   const [forecastEmpty, setForecastEmpty] = useState<boolean>(false);
   const [forecastMeta, setForecastMeta] = useState<ForecastMeta | null>(null);
   const [receivedAt, setReceivedAt] = useState<number | null>(null);
@@ -216,28 +136,6 @@ export default function MapPage() {
     setSelectedRisks([1, 2, 3, 4, 5]);
   }, []);
 
-  // Toggle overlay layers
-  const handleToggleLayer = useCallback((layerKey: 'hotspots' | 'wind' | 'shelters') => {
-    setActiveLayers(prev => {
-      const updated = { ...prev, [layerKey]: !prev[layerKey] };
-      if (!mapRef.current) return updated;
-
-      if (layerKey === 'hotspots' && hotspotsLayerGroupRef.current) {
-        if (updated.hotspots) mapRef.current.addLayer(hotspotsLayerGroupRef.current);
-        else mapRef.current.removeLayer(hotspotsLayerGroupRef.current);
-      }
-      if (layerKey === 'wind' && windLayerGroupRef.current) {
-        if (updated.wind) mapRef.current.addLayer(windLayerGroupRef.current);
-        else mapRef.current.removeLayer(windLayerGroupRef.current);
-      }
-      if (layerKey === 'shelters' && sheltersLayerGroupRef.current) {
-        if (updated.shelters) mapRef.current.addLayer(sheltersLayerGroupRef.current);
-        else mapRef.current.removeLayer(sheltersLayerGroupRef.current);
-      }
-      return updated;
-    });
-  }, []);
-
   // Toggle Fullscreen
   const handleToggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -247,17 +145,17 @@ export default function MapPage() {
     }
   };
 
-  // Focus a specific zone
+  // Focus a specific zone (centre worked out from its real polygon)
   const handleFocusZone = useCallback((zone: any) => {
     if (!mapRef.current || !zone) return;
-    const center = zone.properties?.center;
-    if (center && Array.isArray(center) && center.length === 2) {
-      mapRef.current.flyTo([center[0], center[1]], 10, { duration: 1.0 });
+    const center = getZoneCenter(zone);
+    if (center) {
+      mapRef.current.flyTo(center, 10, { duration: 1.0 });
     }
   }, []);
 
   // Render GeoJSON risk polygons
-  const renderGeoJSON = useCallback((data: any, filterRisks: number[], stepMultiplier: number = 0) => {
+  const renderGeoJSON = useCallback((data: any, filterRisks: number[]) => {
     if (!mapRef.current) return;
 
     if (geoJsonLayerRef.current) {
@@ -270,23 +168,20 @@ export default function MapPage() {
         return filterRisks.includes(risk);
       },
       style: (feature: any) => {
-        const baseRisk = feature.properties?.risk_factor || 3;
-        const color = getRiskColor(baseRisk);
-        // Dynamic opacity adjustment based on forecast timeline
-        const fillOpacity = Math.min(0.7, 0.4 + (stepMultiplier * 0.02));
+        const color = getRiskColor(feature.properties?.risk_factor);
         return {
           color: color,
           fillColor: color,
-          fillOpacity: fillOpacity,
+          fillOpacity: 0.45,
           weight: 2.5,
-          dashArray: stepMultiplier > 4 ? '5, 5' : undefined
         };
       },
       onEachFeature: (feature: any, layer: any) => {
         layer.on('click', () => {
           setSelectedZone(feature);
-          if (feature.properties?.center) {
-            mapRef.current?.panTo(feature.properties.center);
+          const center = getZoneCenter(feature);
+          if (center) {
+            mapRef.current?.panTo(center);
           }
         });
 
@@ -313,116 +208,6 @@ export default function MapPage() {
     const baseTile = L.tileLayer(BASEMAP_TILES.street.url, BASEMAP_TILES.street.options).addTo(map);
     baseTileRef.current = baseTile;
 
-    // 1. Hotspots Layer Group
-    const hotspotsGroup = L.layerGroup();
-    hotspotsLayerGroupRef.current = hotspotsGroup;
-
-    // Add active flame hotspot markers in Alpine & Grampians
-    const flameIconHtml = `
-      <div class="fire-pulse-icon">
-        <div class="fire-pulse-ring"></div>
-        <div class="fire-pulse-core">🔥</div>
-      </div>
-    `;
-    const flameDivIcon = L.divIcon({
-      html: flameIconHtml,
-      className: '',
-      iconSize: [28, 28],
-      iconAnchor: [14, 14]
-    });
-
-    L.marker([-37.42, 147.53], { icon: flameDivIcon })
-      .bindPopup('<b>Alpine Active Fire Front</b><br>Thermal Hotspot detected by Sentinel-2<br><b>Intensity:</b> High (FRP 210 MW)')
-      .addTo(hotspotsGroup);
-
-    L.marker([-37.14, 142.47], { icon: flameDivIcon })
-      .bindPopup('<b>Grampians West Fire</b><br>Active crown fire reported<br><b>Intensity:</b> Moderate (FRP 95 MW)')
-      .addTo(hotspotsGroup);
-
-    hotspotsGroup.addTo(map);
-
-    // 2. Wind Direction Vectors Layer Group (45 km/h NW)
-    const windGroup = L.layerGroup();
-    windLayerGroupRef.current = windGroup;
-
-    const windLocations: [number, number][] = [
-      [-37.81, 144.96], // Melbourne
-      [-37.56, 143.85], // Ballarat
-      [-36.75, 144.28], // Bendigo
-      [-37.50, 147.00], // Gippsland North
-      [-38.15, 144.36], // Geelong
-    ];
-
-    windLocations.forEach(coords => {
-      const windHtml = `
-        <div class="wind-vector-icon" style="transform: rotate(135deg);">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#0284c7" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="19" x2="12" y2="5"></line>
-            <polyline points="5 12 12 5 19 12"></polyline>
-          </svg>
-        </div>
-      `;
-      const windIcon = L.divIcon({
-        html: windHtml,
-        className: '',
-        iconSize: [24, 24],
-        iconAnchor: [12, 12]
-      });
-
-      L.marker(coords, { icon: windIcon })
-        .bindPopup('<b>Wind Velocity Vector</b><br>Speed: 45 km/h<br>Direction: North-West (NW)<br>Gusting up to 65 km/h')
-        .addTo(windGroup);
-    });
-
-    windGroup.addTo(map);
-
-    // 3. Shelters & Road Closures Layer Group
-    const sheltersGroup = L.layerGroup();
-    sheltersLayerGroupRef.current = sheltersGroup;
-
-    const shelterLocations = [
-      { coords: [-37.83, 147.62], name: 'Bairnsdale Community Relief Centre', status: 'OPEN (65% capacity)' },
-      { coords: [-37.56, 143.86], name: 'Ballarat Regional Safe Haven', status: 'OPEN (Available)' },
-      { coords: [-38.10, 147.06], name: 'Sale Emergency Assembly Point', status: 'ON STANDBY' }
-    ];
-
-    shelterLocations.forEach(s => {
-      const shelterHtml = `<div class="shelter-map-icon">🛡️</div>`;
-      const shelterIcon = L.divIcon({
-        html: shelterHtml,
-        className: '',
-        iconSize: [26, 26],
-        iconAnchor: [13, 13]
-      });
-
-      L.marker(s.coords as [number, number], { icon: shelterIcon })
-        .bindPopup(`<b>Evacuation Shelter</b><br>${s.name}<br><b>Status:</b> ${s.status}`)
-        .addTo(sheltersGroup);
-    });
-
-    // Roadblocks
-    const roadClosures = [
-      { coords: [-37.02, 147.13], name: 'Great Alpine Road (Harrietville to Mt Hotham)', reason: 'CLOSED due to active fire and zero visibility' },
-      { coords: [-37.22, 142.35], name: 'Grampians Tourist Road', reason: 'CLOSED - CFA emergency vehicles only' }
-    ];
-
-    roadClosures.forEach(r => {
-      const roadHtml = `<div class="roadblock-map-icon">⛔</div>`;
-      const roadIcon = L.divIcon({
-        html: roadHtml,
-        className: '',
-        iconSize: [24, 24],
-        iconAnchor: [12, 12]
-      });
-
-      L.marker(r.coords as [number, number], { icon: roadIcon })
-        .bindPopup(`<b>ROAD CLOSED</b><br>${r.name}<br><span style="color:#b91c1c;">${r.reason}</span>`)
-        .addTo(sheltersGroup);
-    });
-
-    sheltersGroup.addTo(map);
-
-    // Load initial forecast data
     // Accepts a forecast from the backend (REST or WebSocket) and records its freshness.
     const acceptForecast = (data: any) => {
       if (!data || !Array.isArray(data.features)) {
@@ -433,7 +218,7 @@ export default function MapPage() {
       setGeoData(data);
       setForecastMeta(meta);
       setForecastEmpty(data.features.length === 0);
-      setUsingSample(false);
+      setForecastFailed(false);
       setReceivedAt(Date.now());
     };
 
@@ -445,13 +230,14 @@ export default function MapPage() {
         const data = await response.json();
         acceptForecast(data);
       } catch (error) {
-        console.warn('Backend API offline, rendering enhanced Victoria risk map:', error);
-        // The built-in example areas are shown, and the badge says they are not a real forecast.
-        setGeoData(ENRICHED_SAMPLE_GEOJSON);
+        console.warn('Forecast request failed:', error);
+        // No example areas are drawn. The map is empty and the badge says it is unavailable.
+        setGeoData(EMPTY_FORECAST);
         setForecastMeta(null);
         setForecastEmpty(false);
-        setUsingSample(true);
+        setForecastFailed(true);
         setReceivedAt(null);
+        setSelectedZone(null);
       } finally {
         setForecastLoading(false);
       }
@@ -497,24 +283,31 @@ export default function MapPage() {
     return () => clearInterval(timer);
   }, []);
 
-  // Update polygon layers whenever selectedRisks filter or forecastStep changes
+  // Update polygon layers whenever the risk filter or the forecast changes
   useEffect(() => {
     if (mapRef.current && geoData) {
-      renderGeoJSON(geoData, selectedRisks, forecastStep);
+      renderGeoJSON(geoData, selectedRisks);
     }
-  }, [selectedRisks, forecastStep, geoData, renderGeoJSON]);
+  }, [selectedRisks, geoData, renderGeoJSON]);
 
-  // Primary extreme zone helper for alert banner
-  const primaryExtremeZone = ENRICHED_SAMPLE_GEOJSON.features.find(f => f.properties.risk_factor === 1);
+  // Level 1 (Extreme) zones in the real forecast. None when there is no forecast.
+  const extremeZones = getFeatures(geoData).filter((f) => getRisk(f) === 1);
+  const primaryExtremeZone = extremeZones[0];
 
   const forecastStatus = getForecastStatus({
     loading: forecastLoading,
-    usingSample,
+    failed: forecastFailed,
     empty: forecastEmpty,
     meta: forecastMeta,
     receivedAt,
     now,
   });
+
+  const forecastAgeText = (() => {
+    const age = ageSecondsNow(forecastMeta, receivedAt, now);
+    const text = formatAge(age);
+    return text ? `Updated ${text}` : undefined;
+  })();
 
   return (
     <Layout title="Fire Map" showTopbar={false}>
@@ -531,7 +324,7 @@ export default function MapPage() {
 
         {/* 2. Critical Alert Banner */}
         <CriticalAlertBanner
-          extremeZonesCount={1}
+          extremeZonesCount={extremeZones.length}
           onFocusCritical={() => {
             if (primaryExtremeZone) {
               setSelectedZone(primaryExtremeZone);
@@ -540,7 +333,7 @@ export default function MapPage() {
           }}
         />
 
-        {/* 2b. Forecast freshness badge (live / stale / unavailable / sample) */}
+        {/* 2b. Forecast freshness badge (live / stale / unavailable) */}
         <ForecastStatusBadge
           status={forecastStatus}
           meta={forecastMeta}
@@ -557,8 +350,6 @@ export default function MapPage() {
           onResetView={resetToVictoria}
           currentBasemap={currentBasemap}
           onSelectBasemap={handleSelectBasemap}
-          layers={activeLayers}
-          onToggleLayer={handleToggleLayer}
           onOpenSitrep={() => setIsSitrepOpen(true)}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
@@ -571,14 +362,12 @@ export default function MapPage() {
             zone={selectedZone}
             onClose={() => setSelectedZone(null)}
             onFocusZone={handleFocusZone}
+            updatedText={forecastAgeText}
           />
         )}
 
         {/* 5. Forecast Progression Timeline Scrubber */}
-        <ForecastTimeline
-          activeStep={forecastStep}
-          onStepChange={setForecastStep}
-        />
+        <ForecastTimeline />
 
         {/* 6. Interactive Risk Filter Legend */}
         <MapLegend
@@ -596,12 +385,8 @@ export default function MapPage() {
         <SituationReportModal
           isOpen={isSitrepOpen}
           onClose={() => setIsSitrepOpen(false)}
-          weatherData={{
-            temp: '42°C',
-            wind: '45 km/h NW',
-            humidity: '18%',
-            visibility: '3 km'
-          }}
+          meta={forecastMeta}
+          statusLabel={STATUS_LABELS[forecastStatus]}
           zonesData={geoData}
         />
 
