@@ -36,8 +36,9 @@ from .ts_convlstm_forecaster_train import (
 )
 
 N_TRIALS = 30
-TRIAL_EPOCHS = 15
-PATIENCE = 5
+MAX_EPOCHS = 40
+MIN_EPOCHS = 25
+PATIENCE = 10
 
 
 @dataclass
@@ -175,7 +176,7 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
     best_f2 = None
     best_threshold = None
     patience_counter = 0
-    for epoch in range(1, TRIAL_EPOCHS + 1):
+    for epoch in range(1, MAX_EPOCHS + 1):
         train_loss = train_one_epoch(model, train_loader, criterion, optimizer, DEVICE)
         val_loss = evaluate(model, val_loader, criterion, DEVICE)
 
@@ -207,7 +208,7 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
                 "best_val_pr_auc": best_val_pr_auc,
             })
 
-        if patience_counter >= PATIENCE:
+        if epoch >= MIN_EPOCHS and patience_counter >= PATIENCE:
             break
 
     return {
@@ -244,7 +245,10 @@ def main():
     data = prepare_data()
 
     # Keep "maximize" while scoring on PR-AUC: "minimize" would silently search for the worst settings
-    study = optuna.create_study(direction="maximize", pruner=optuna.pruners.MedianPruner())
+    study = optuna.create_study(
+        direction="maximize",
+        pruner=optuna.pruners.MedianPruner(n_warmup_steps=MIN_EPOCHS),
+    )
     study.optimize(lambda trial: objective(trial, data), n_trials=N_TRIALS)
 
     print("\nBest val PR-AUC:", study.best_value)
