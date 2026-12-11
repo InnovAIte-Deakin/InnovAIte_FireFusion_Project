@@ -16,7 +16,6 @@ const LOOK: Record<ForecastStatus, { icon: string; label: string; background: st
   loading: { icon: '⏳', label: 'Loading forecast…', background: '#eef2f5', color: '#2c3e50' },
   live: { icon: '🟢', label: 'Live', background: '#e6f6ea', color: '#176b2c' },
   stale: { icon: '🟡', label: 'Stale', background: '#fff4d6', color: '#7a5200' },
-  sample: { icon: '🧪', label: 'Sample data (not live)', background: '#e8eaf6', color: '#283593' },
   unverified: { icon: '❔', label: 'Freshness unverified', background: '#eceff1', color: '#455a64' },
   unavailable: { icon: '🔴', label: 'Forecast unavailable', background: '#fdeaea', color: '#a12626' },
 }
@@ -31,7 +30,7 @@ function describe(
   const age = formatAge(ageSecondsNow(meta, receivedAt, now))
   switch (status) {
     case 'loading':
-      return 'Any areas shown until it loads are examples, not a real forecast.'
+      return 'Waiting for the forecast from the server.'
     case 'live':
       return age ? `Updated ${age}` : ''
     case 'stale':
@@ -41,8 +40,6 @@ function describe(
       return age
         ? `Last updated ${age}. This forecast may be out of date.`
         : 'This forecast may be out of date.'
-    case 'sample':
-      return 'The live forecast could not be loaded. The areas shown are examples, not a real forecast.'
     case 'unverified':
       return 'The forecast did not say how old it is, so we cannot confirm it is current.'
     case 'unavailable':
@@ -79,7 +76,7 @@ export default function ForecastStatusBadge({
 }: ForecastStatusBadgeProps) {
   const look = LOOK[status]
   const detail = describe(status, meta, receivedAt, now, empty)
-  const canRetry = onRetry && (status === 'unavailable' || status === 'sample')
+  const canRetry = onRetry && status === 'unavailable'
 
   return (
     <div

@@ -19,12 +19,10 @@ export default function MapControls({
   onResetView,
   currentBasemap,
   onSelectBasemap,
-  layers,
-  onToggleLayer,
   onOpenSitrep,
   isFullscreen,
   onToggleFullscreen,
-  isConnected = true
+  isConnected = false
 }) {
   const [showLayerMenu, setShowLayerMenu] = useState(false);
   const [showBasemapMenu, setShowBasemapMenu] = useState(false);
@@ -120,36 +118,29 @@ export default function MapControls({
             {showLayerMenu && (
               <div className="map-dropdown-menu layer-menu">
                 <div className="dropdown-header">Overlays & Hazards</div>
-                
-                <label className="dropdown-checkbox-item">
-                  <input
-                    type="checkbox"
-                    checked={layers.hotspots}
-                    onChange={() => onToggleLayer('hotspots')}
-                  />
+
+                <p className="dropdown-unavailable-note">
+                  Not available. The server does not provide these data feeds yet, so
+                  no hotspots, wind or shelter information is shown.
+                </p>
+
+                <div className="dropdown-checkbox-item is-unavailable" aria-disabled="true">
                   <Flame size={14} className="item-icon text-red" />
                   <span>Thermal Hotspots</span>
-                </label>
+                  <em>Not available</em>
+                </div>
 
-                <label className="dropdown-checkbox-item">
-                  <input
-                    type="checkbox"
-                    checked={layers.wind}
-                    onChange={() => onToggleLayer('wind')}
-                  />
+                <div className="dropdown-checkbox-item is-unavailable" aria-disabled="true">
                   <Wind size={14} className="item-icon text-cyan" />
-                  <span>Wind Vectors (45 km/h)</span>
-                </label>
+                  <span>Wind Vectors</span>
+                  <em>Not available</em>
+                </div>
 
-                <label className="dropdown-checkbox-item">
-                  <input
-                    type="checkbox"
-                    checked={layers.shelters}
-                    onChange={() => onToggleLayer('shelters')}
-                  />
+                <div className="dropdown-checkbox-item is-unavailable" aria-disabled="true">
                   <ShieldAlert size={14} className="item-icon text-amber" />
                   <span>Shelters & Closures</span>
-                </label>
+                  <em>Not available</em>
+                </div>
               </div>
             )}
           </div>

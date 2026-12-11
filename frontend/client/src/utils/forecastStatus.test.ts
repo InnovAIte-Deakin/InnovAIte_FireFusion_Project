@@ -15,7 +15,7 @@ const liveMeta = (over: Partial<ForecastMeta> = {}): ForecastMeta => ({
 
 const input = (over: Partial<StatusInput> = {}): StatusInput => ({
   loading: false,
-  usingSample: false,
+  failed: false,
   empty: false,
   meta: liveMeta(),
   receivedAt: NOW,
@@ -42,8 +42,11 @@ describe('getForecastStatus: things that are never shown as live', () => {
   it('loading wins over everything', () => {
     expect(getForecastStatus(input({ loading: true }))).toBe('loading')
   })
-  it('built-in sample areas are sample, even if some old meta is around', () => {
-    expect(getForecastStatus(input({ usingSample: true }))).toBe('sample')
+  it('a failed request is unavailable, even if some old meta is around', () => {
+    expect(getForecastStatus(input({ failed: true }))).toBe('unavailable')
+  })
+  it('loading still wins over a failed flag from an earlier try', () => {
+    expect(getForecastStatus(input({ failed: true, loading: true }))).toBe('loading')
   })
   it('an empty forecast is unavailable even if it claims to be live', () => {
     expect(getForecastStatus(input({ empty: true }))).toBe('unavailable')

@@ -1,7 +1,7 @@
 # Frontend testing
 
 Automated tests for the Fire Risk Map. They check that forecasts are drawn, and that the
-live, stale, unavailable, sample and loading states are shown correctly.
+live, stale, unavailable, unverified and loading states are shown correctly.
 
 ## How to run
 
@@ -28,8 +28,8 @@ Extra states that only the frontend knows about:
 
 | State | When |
 | --- | --- |
-| Loading | The request is still running. |
-| Sample data (not live) | The request failed (503, network, or not a forecast), so the page shows its own built-in example areas. |
+| Loading | The request is still running. The map is empty. |
+| Forecast unavailable | The request failed (503, network, or not a forecast). The map is empty. |
 | Freshness unverified | A forecast arrived with no usable `meta`. |
 
 ## Things to know
@@ -42,15 +42,23 @@ Extra states that only the frontend knows about:
 - Missing `meta`: the backend doc says old responses without `meta` can be treated as live.
   We show "Freshness unverified" instead, because calling an unchecked forecast live is the
   worse mistake. This is one line in `getForecastStatus` if the team prefers the doc's rule.
-- The built-in example areas on the page are never labelled live.
+- The page has no built-in example data. Before the forecast arrives, or if it fails, the map is
+  empty and the badge says why. Nothing is drawn that did not come from the backend.
+- Only forecast fields are shown: polygon, `risk_factor`, and `fire_probability` when the model
+  sends it. Weather, wind, hotspots, shelters, road closures, burn area, containment and later-hour
+  forecasts are not sent by the backend, so they are shown as "Not available" (layers menu, zone
+  details, timeline and report). The tests search the whole page for the old made-up content
+  (named parks, 45 km/h, 42 degrees, shelter names and so on) and fail if any comes back.
+- The critical alert banner counts the real Level 1 zones, and is hidden when there are none or
+  when there is no forecast.
 
 ## Where the tests are
 
 - src/utils/forecastStatus.test.ts: the status rules
 - src/components/MapPage/ForecastStatusBadge.test.tsx: the badge text and Try again button
-- src/pages/FireRiskMap.test.tsx: the whole page with a fake backend
+- src/pages/FireRiskMap.test.tsx: the whole page with a fake backend, including the banner, zone details, report, layers menu and timeline
 - src/test/setup.ts: makes Leaflet work inside jsdom
 
 ## Latest result
 
-75 tests passing (npm test).
+88 tests passing (npm test).
