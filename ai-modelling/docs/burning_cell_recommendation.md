@@ -89,7 +89,7 @@ python ai-modelling/notebooks/exploratory/burning_cell_analysis.py \
 
 python ai-modelling/notebooks/exploratory/burning_cell_analysis.py \
   --season-months 12 1 2 3 \
-  > tmp/burning-cell-counts-dez-mar.json
+  > tmp/burning-cell-counts-dec-mar.json
 
 python ai-modelling/notebooks/exploratory/burning_cell_analysis.py \
   --season-months 11 12 1 2 3 \
