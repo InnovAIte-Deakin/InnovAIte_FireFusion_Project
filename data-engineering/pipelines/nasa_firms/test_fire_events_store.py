@@ -183,3 +183,66 @@ def test_upgrade_from_old_table_with_old_index_and_duplicates(engine):
     assert len(out) == 1
     assert out.event_id.iloc[0] == 1
     assert out.event_time_utc.notna().all()
+
+
+def detail(engine):
+    q = '''SELECT event_id, event_time_utc, confidence_rating, weather_id
+           FROM "Fire_Events" ORDER BY event_time_utc NULLS FIRST, event_id'''
+    return pd.read_sql(text(q), engine)
+
+
+def test_filled_blank_row_keeps_time_and_rating_from_same_input(engine):
+    """Stefan's fourth-review case 1: time and rating must come from one row."""
+    load(engine, [det(-37.5, 145.2, "2020-01-04", None, rating=None)], HIST)
+    old_id = rows(engine).event_id.iloc[0]
+
+    load(engine, [
+        det(-37.5, 145.2, "2020-01-04", "03:45", rating="n"),
+        det(-37.5, 145.2, "2020-01-04", "15:30", rating="60"),
+    ], HIST)
+
+    out = detail(engine)
+    assert len(out) == 2
+    assert out.event_id.iloc[0] == old_id
+    assert out.event_time_utc.tolist() == [
+        pd.Timestamp("2020-01-04 03:45", tz="UTC"),
+        pd.Timestamp("2020-01-04 15:30", tz="UTC"),
+    ]
+    assert out.confidence_rating.tolist() == ["n", "60"]
+
+
+def test_removing_blank_copy_keeps_its_weather_link(engine):
+    """Stefan's fourth-review case 2: the surviving row keeps weather_id."""
+    with engine.begin() as c:
+        c.execute(text('''INSERT INTO "Fire_Events"
+            (event_id, weather_id, latitude, longitude, event_date, event_time_utc,
+             confidence_score, confidence_rating, source_system) VALUES
+            (1, 81,   -37.5, 145.2, '2020-01-04', NULL,                      60, NULL, 'NASA FIRMS'),
+            (2, NULL, -37.5, 145.2, '2020-01-04', '2020-01-04T03:45:00Z', 60, 'n',  'NASA FIRMS')'''))
+
+    load(engine, [det(-37.5, 145.2, "2020-01-04", "03:45")], HIST)
+
+    out = detail(engine)
+    assert len(out) == 1
+    assert out.event_id.iloc[0] == 2
+    assert out.weather_id.iloc[0] == 81
+
+
+def test_removing_exact_duplicate_keeps_its_weather_link(engine):
+    """Same idea for exact repeats cleaned up when an old table is upgraded."""
+    with engine.begin() as c:
+        c.execute(text('DROP TABLE "Fire_Events"'))
+        c.execute(text('''CREATE TABLE "Fire_Events" (event_id INTEGER PRIMARY KEY, weather_id INTEGER,
+            topo_id INTEGER, fuel_id INTEGER, facility_id INTEGER, latitude DOUBLE PRECISION NOT NULL,
+            longitude DOUBLE PRECISION NOT NULL, event_date DATE NOT NULL, confidence_score INTEGER,
+            source_system VARCHAR(100) NOT NULL)'''))
+        c.execute(text('''INSERT INTO "Fire_Events" VALUES
+            (1,NULL,NULL,NULL,NULL,-37.5,145.2,'2020-01-04',60,'NASA FIRMS'),
+            (2,81,  NULL,NULL,NULL,-37.5,145.2,'2020-01-04',60,'NASA FIRMS')'''))
+
+    load(engine, [det(-37.5, 145.2, "2020-01-04", "03:45")], HIST)
+
+    out = detail(engine)
+    assert len(out) == 1
+    assert out.event_id.iloc[0] == 1
+    assert out.weather_id.iloc[0] == 81

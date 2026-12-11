@@ -21,13 +21,19 @@ Rows stored before event_time_utc existed have a blank time. When a
 detection with a time arrives that matches such a row on location, date,
 confidence and source, they are treated as the same observation:
 
-1. The blank row gets the earliest matching incoming time filled in. It
-   keeps its event_id, so anything that refers to it is unaffected.
+1. The blank row gets the earliest matching incoming time filled in, with
+   the rating from that same input row. It keeps its event_id, so anything
+   that refers to it is unaffected.
 2. Other incoming times for that spot and day are added as new detections.
 3. A detection with a blank time is never added if that observation is
    already stored, with or without a time.
 4. If a blank row is still left next to a row with a time for the same
-   observation, the blank row is removed.
+   observation, the blank row is removed. Its links (weather_id, topo_id,
+   fuel_id, facility_id) and rating are first copied onto the earliest timed
+   row wherever that row has none, so nothing it pointed to is lost.
+
+The same goes for exact repeats removed by the upgrade: the kept row (lowest
+event_id) picks up any links the removed copies had.
 
 Running the same data again changes nothing.
 """
@@ -92,6 +98,55 @@ ADD_COLUMNS_SQL = [
 # The old realtime index ignored time, so it dropped real second passes.
 DROP_OLD_UNIQUE_INDEX_SQL = "DROP INDEX IF EXISTS uq_fire_events_realtime;"
 
+# Columns copied onto the surviving row before a duplicate is removed.
+LINK_COLUMNS = ["weather_id", "topo_id", "fuel_id", "facility_id", "confidence_rating"]
+
+
+def _fill_links_from(donor_filter):
+    """SET clause: fill each empty link on k from the first matching donor row d."""
+    return ",\n    ".join(
+        f"""{col} = COALESCE(k.{col}, (
+        SELECT d.{col} FROM {TABLE} d
+        WHERE {donor_filter} AND d.{col} IS NOT NULL
+        ORDER BY d.event_id LIMIT 1))"""
+        for col in LINK_COLUMNS
+    )
+
+
+_EXACT_COPY = f"{_same('d', 'k')} AND d.event_time_utc IS NOT DISTINCT FROM k.event_time_utc AND d.event_id > k.event_id"
+
+# Before removing exact repeats, the kept row (lowest event_id) takes any
+# links the repeats had.
+MERGE_DUPLICATE_LINKS_SQL = f"""
+UPDATE {TABLE} k
+SET {_fill_links_from(_EXACT_COPY)}
+WHERE EXISTS (SELECT 1 FROM {TABLE} d WHERE {_EXACT_COPY})
+  AND NOT EXISTS (
+      SELECT 1 FROM {TABLE} e
+      WHERE {_same('e', 'k')}
+        AND e.event_time_utc IS NOT DISTINCT FROM k.event_time_utc
+        AND e.event_id < k.event_id
+  );
+"""
+
+_BLANK_COPY = f"d.event_time_utc IS NULL AND {_same('d', 'k')}"
+
+# Before removing a superseded blank row, the earliest timed row for that
+# observation takes any links the blank row had.
+MERGE_BLANK_LINKS_SQL = f"""
+UPDATE {TABLE} k
+SET {_fill_links_from(_BLANK_COPY)}
+WHERE k.event_time_utc IS NOT NULL
+  AND EXISTS (SELECT 1 FROM {TABLE} d WHERE {_BLANK_COPY})
+  AND NOT EXISTS (
+      SELECT 1 FROM {TABLE} e
+      WHERE e.event_time_utc IS NOT NULL
+        AND {_same('e', 'k')}
+        AND (e.event_time_utc < k.event_time_utc
+             OR (e.event_time_utc = k.event_time_utc AND e.event_id < k.event_id))
+  );
+"""
+
 # Remove exact repeats left by older runs, keeping the lowest event_id,
 # so the unique index below can be created.
 DEDUPE_EXISTING_SQL = f"""
@@ -128,15 +183,19 @@ CREATE_INDEXES_SQL = [
 ]
 
 # Rule 1: fill in the time on a stored blank row from the earliest matching
-# incoming detection, unless a row with that time is already stored.
+# incoming detection (time and rating from that same row), unless a row
+# with that time is already stored.
 FILL_BLANK_TIMES_SQL = f"""
 WITH incoming AS (
-    SELECT latitude, longitude, event_date, confidence_score, source_system,
-           MIN(event_time_utc) AS event_time_utc,
-           MIN(confidence_rating) AS confidence_rating
+    -- One row per observation: the earliest pass, taking its time and its
+    -- rating together from that same input row.
+    SELECT DISTINCT ON (latitude, longitude, event_date, confidence_score, source_system)
+           latitude, longitude, event_date, confidence_score, source_system,
+           event_time_utc, confidence_rating
     FROM {STAGING}
     WHERE event_time_utc IS NOT NULL
-    GROUP BY latitude, longitude, event_date, confidence_score, source_system
+    ORDER BY latitude, longitude, event_date, confidence_score, source_system,
+             event_time_utc, confidence_rating
 )
 UPDATE {TABLE} t
 SET event_time_utc = s.event_time_utc,
@@ -162,7 +221,9 @@ SELECT (SELECT COALESCE(MAX(event_id), 0) FROM {TABLE})
        {_SELECT_COLS}
 FROM (SELECT DISTINCT ON (latitude, longitude, event_date, event_time_utc, confidence_score, source_system) *
       FROM {STAGING}
-      WHERE event_time_utc IS NOT NULL) s
+      WHERE event_time_utc IS NOT NULL
+      ORDER BY latitude, longitude, event_date, event_time_utc, confidence_score, source_system,
+               confidence_rating) s
 ON CONFLICT (latitude, longitude, event_date, event_time_utc, confidence_score, source_system)
 DO NOTHING;
 """
@@ -175,7 +236,9 @@ SELECT (SELECT COALESCE(MAX(event_id), 0) FROM {TABLE})
        {_SELECT_COLS}
 FROM (SELECT DISTINCT ON (latitude, longitude, event_date, confidence_score, source_system) *
       FROM {STAGING}
-      WHERE event_time_utc IS NULL) s
+      WHERE event_time_utc IS NULL
+      ORDER BY latitude, longitude, event_date, confidence_score, source_system,
+               confidence_rating) s
 WHERE NOT EXISTS (
     SELECT 1 FROM {TABLE} t WHERE {_same('t', 's')}
 )
@@ -190,7 +253,9 @@ def ensure_schema(connection) -> None:
     for sql in ADD_COLUMNS_SQL:
         connection.execute(text(sql))
     connection.execute(text(DROP_OLD_UNIQUE_INDEX_SQL))
+    connection.execute(text(MERGE_DUPLICATE_LINKS_SQL))
     connection.execute(text(DEDUPE_EXISTING_SQL))
+    connection.execute(text(MERGE_BLANK_LINKS_SQL))
     connection.execute(text(DROP_SUPERSEDED_BLANKS_SQL))
     connection.execute(text(CREATE_UNIQUE_INDEX_SQL))
     for sql in CREATE_INDEXES_SQL:
@@ -239,6 +304,7 @@ def upsert_detections(connection, df: pd.DataFrame) -> int:
         connection.execute(text(FILL_BLANK_TIMES_SQL))
         connection.execute(text(INSERT_TIMED_SQL))
         connection.execute(text(INSERT_BLANK_SQL))
+        connection.execute(text(MERGE_BLANK_LINKS_SQL))
         connection.execute(text(DROP_SUPERSEDED_BLANKS_SQL))
     finally:
         connection.execute(text(f"DROP TABLE IF EXISTS {STAGING};"))
