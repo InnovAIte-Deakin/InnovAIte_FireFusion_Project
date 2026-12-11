@@ -79,7 +79,7 @@ All four native horizons covered the same 446 distinct positive cells. Overlappi
 
 ## Reproduction
 
-`burning_cell_analysis.py` uses weather records and satellite detections to calculate positive cell–time rates by split, compare seasonal windows and forecast horizons, and rank CFA districts when their boundaries are supplied. `summarise_historic_fires.py` reads the historical fire GeoJSON from its own directory and counts events with ignition dates in 2021 by detection status, providing context for satellite coverage.
+`burning_cell_analysis.py` uses weather records and satellite detections to calculate positive cell–time rates by split, compare seasonal windows and forecast horizons, and rank CFA districts when their boundaries are supplied. `summarise_historic_fires.py` counts events with ignition dates in 2021 by detection status, providing context for satellite coverage. Pass the historical fire export `unified_historic_fire_dataset.geojson` with `--input`. The example below uses a copy in `tmp/`. [Unified historical fire dataset](../src/data/bushfire/historic_fire/unified_fire_data/README.md)
 
 Commands run from the repository root with the default weather and satellite CSVs in place. The first command produced the existing November–April baseline. The two narrower windows each scanned 10,408,340 weather rows. The district command reused the baseline JSON and required Shapely 2. The final command summarised coverage from the historical fire GeoJSON.
 
@@ -100,7 +100,8 @@ python ai-modelling/notebooks/exploratory/burning_cell_analysis.py \
   --districts tmp/cfa_districts.geojson \
   > tmp/burning-cell-counts-district.json
 
-python ai-modelling/notebooks/exploratory/summarise_historic_fires.py
+python ai-modelling/notebooks/exploratory/summarise_historic_fires.py \
+  --input tmp/unified_historic_fire_dataset.geojson
 ```
 
 The district input was exported as WGS84 GeoJSON with `tfb_district` from the [Vicmap CFA Total Fire Ban Districts layer](https://services-ap1.arcgis.com/P744lA0wf4LlBZ84/arcgis/rest/services/Vicmap_Admin/FeatureServer/1).

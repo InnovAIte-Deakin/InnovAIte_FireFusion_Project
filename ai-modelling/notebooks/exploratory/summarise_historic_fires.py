@@ -1,9 +1,20 @@
+import argparse
 import json
 from collections import Counter
 from pathlib import Path
 
-path = Path(__file__).with_name("unified_historic_fire_dataset.geojson")
-with path.open(encoding="utf-8-sig") as source:
+parser = argparse.ArgumentParser(description="Summarise 2021 historical fire detection coverage.")
+parser.add_argument(
+    "--input",
+    type=Path,
+    default=Path(__file__).with_name("unified_historic_fire_dataset.geojson"),
+    help="Path to the historical fire GeoJSON (defaults to the file beside this script).",
+)
+args = parser.parse_args()
+if not args.input.is_file():
+    parser.error(f"File not found: {args.input}. Use --input to point to the historical fire GeoJSON.")
+
+with args.input.open(encoding="utf-8-sig") as source:
     data = json.load(source)
 
 counts = Counter()
