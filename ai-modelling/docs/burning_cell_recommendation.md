@@ -69,7 +69,9 @@ The analysis counts a cell once per forecast start if a detection occurs in any 
 | 3 days | 4,702 | 99.05% | 4,693 | 0.063917% |
 | 7 days | 10,030 | 97.54% | 10,030 | 0.136605% |
 
-All four native horizons covered the same 446 distinct positive cells. Overlapping windows make each detection eligible at more forecast starts. The Fire Risk Map team agreed to keep its 12-hour forecast this trimester and record 24 hours as a handover option.
+All four native horizons covered the same 446 distinct positive cells. Overlapping windows make each detection eligible at more forecast starts.
+
+During a group meeting, the team informally agreed to keep the Fire Risk Map's 12 hour forecast for T3/2026. A 24-hour forecast will be recorded in the handover as an option for future cohorts.
 
 ## Sprint 2 experiment
 
