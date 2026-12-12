@@ -459,3 +459,45 @@ describe('Fire Risk Map: zone details and report show only forecast fields', () 
     expectNothingInvented()
   })
 })
+
+
+describe('Fire Risk Map: a live update that arrives while a request is running', () => {
+  it('leaves Loading as soon as the WebSocket forecast arrives', async () => {
+    mockFetch(() => new Promise(() => {})) // the first request never finishes
+    render(<FireRiskMap />)
+    expect(badge()).toHaveAttribute('data-status', 'loading')
+    act(() => {
+      sockets[0].onmessage?.({ data: JSON.stringify(forecast(liveMeta(0))) })
+    })
+    await waitFor(() => expect(badge()).toHaveAttribute('data-status', 'live'))
+    expect(polygons()).toHaveLength(2)
+  })
+
+  it('is not overwritten when the slower request then fails', async () => {
+    let fail: (e: Error) => void = () => {}
+    mockFetch(() => new Promise((_, reject) => { fail = reject }))
+    render(<FireRiskMap />)
+    act(() => {
+      sockets[0].onmessage?.({ data: JSON.stringify(forecast(liveMeta(0))) })
+    })
+    await waitFor(() => expect(badge()).toHaveAttribute('data-status', 'live'))
+    await act(async () => { fail(new TypeError('Failed to fetch')) })
+    expect(badge()).toHaveAttribute('data-status', 'live')
+    expect(polygons()).toHaveLength(2)
+  })
+
+  it('is not overwritten when the slower request then succeeds with older data', async () => {
+    let finish: (v: unknown) => void = () => {}
+    mockFetch(() => new Promise((resolve) => { finish = resolve }))
+    render(<FireRiskMap />)
+    act(() => {
+      sockets[0].onmessage?.({ data: JSON.stringify(forecast(liveMeta(0), [1, 2, 3])) })
+    })
+    await waitFor(() => expect(polygons()).toHaveLength(3))
+    await act(async () => {
+      finish({ ok: true, status: 200, json: () => Promise.resolve(forecast(staleMeta(), [5])) })
+    })
+    expect(badge()).toHaveAttribute('data-status', 'live')
+    expect(polygons()).toHaveLength(3)
+  })
+})

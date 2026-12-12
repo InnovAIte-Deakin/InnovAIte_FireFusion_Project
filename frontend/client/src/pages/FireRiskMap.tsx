@@ -87,6 +87,8 @@ export default function MapPage() {
   const [receivedAt, setReceivedAt] = useState<number | null>(null);
   const [now, setNow] = useState<number>(() => Date.now());
   const reloadRef = useRef<() => void>(() => {});
+  // Counts the forecasts accepted so far. A slower request must not overwrite a newer forecast.
+  const acceptedCountRef = useRef<number>(0);
 
   // Centre map from search bar
   const centerMap = useCallback((lat: number, lon: number) => {
@@ -215,21 +217,28 @@ export default function MapPage() {
       }
       const meta: ForecastMeta | null =
         data.meta && typeof data.meta === 'object' ? data.meta : null;
+      acceptedCountRef.current += 1;
       setGeoData(data);
       setForecastMeta(meta);
       setForecastEmpty(data.features.length === 0);
       setForecastFailed(false);
       setReceivedAt(Date.now());
+      setForecastLoading(false);
     };
 
     const loadGeoJSON = async () => {
+      const acceptedAtStart = acceptedCountRef.current;
       setForecastLoading(true);
       try {
         const response = await fetch('/api/bushfire-forecast');
         if (!response.ok) throw new Error(`HTTP error ${response.status}`);
         const data = await response.json();
+        // A live update arrived while this request was running. It is newer, so keep it.
+        if (acceptedCountRef.current !== acceptedAtStart) return;
         acceptForecast(data);
       } catch (error) {
+        // Same rule for failures: an older failed request must not wipe a newer forecast.
+        if (acceptedCountRef.current !== acceptedAtStart) return;
         console.warn('Forecast request failed:', error);
         // No example areas are drawn. The map is empty and the badge says it is unavailable.
         setGeoData(EMPTY_FORECAST);
