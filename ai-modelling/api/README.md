@@ -91,8 +91,28 @@ api/
 ### System Diagram
 
 [Insert architecture diagram here: FastAPI app → Routers → Inference Adapters → Models]
+### Request Flow (Misinformation System)
+1. *Client Request*<br>
+ - The client sends `POST/predict/misinformation`
+ - The request may include model_id and a JSON post body format <br>
+<img src="Images\client_request.png" width="500" height="175">
 
-### Request Flow (Example: Bushfire Forecast)
+2. *FastAPI router*<br>
+- `MisinformationPostIn` schema validates the incoming post fields. 
+- The selected model must have `domian == "misinformation"` <br>
+<img src="Images/fastAPI_router.png" width="500" height="300">
+
+3. *Multi-task Inference*<br>
+- The `inference/misinformation.py` has the Inference Engine function `predict_misinformation()` that receives the request. 
+- It returns a json output. <br>
+<img src="Images/inference_output.png" width="600" height="300">
+
+4. Structured results, returned to the client
+- The json is validated through the `MisinformationPostOut` schema. 
+- The response includes model_id, domain, post metadata, tasks, and checkpoint path. <br>
+<img src="Images/Json_response.png" width="600" height="200">
+
+### Request Flow (Bushfire Forecast)
 
 ```
 1. Client POST /predict/bushfire/forecast
