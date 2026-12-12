@@ -61,4 +61,4 @@ Extra states that only the frontend knows about:
 
 ## Latest result
 
-88 tests passing (npm test).
+91 tests passing (npm test).
