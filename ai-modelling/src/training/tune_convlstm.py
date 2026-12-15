@@ -23,7 +23,7 @@ import torch
 from torch.utils.data import DataLoader
 from sklearn.preprocessing import StandardScaler
 from ..models.bushfire.ts_convlstm_forecaster import ForecasterConfig, MultivariateTSForecaster
-from ..evaluation.metrics import compute_metrics, find_best_threshold, flatten_valid
+from ..evaluation.metrics import compute_metrics, find_best_threshold, flatten_valid, persistence_predictions
 from .ts_convlstm_forecaster_train import (
     DATA_PATH,
     LABEL_PATH,
@@ -125,6 +125,26 @@ def prepare_data():
         "n_features": n_features,
         "valid_mask_tensor": torch.tensor(valid_mask, dtype=torch.bool),
     }
+
+
+def persistence_f2(data, input_steps):
+    """
+    F2 of the persistence baseline on the validation split: the bar each trial must beat.
+
+    Persistence predicts that a cell burning at the last input timestep is
+    still burning at the target timestep. It only predicts 0 or 1, so it is
+    compared on F2 rather than PR-AUC.
+
+    Inputs:
+        data (dict): output of prepare_data()
+        input_steps (int): must match the trials' input_steps, so both are scored on the same windows
+
+    Outputs:
+        float or None: validation F2, or None if the split has only one class
+    """
+    y_true, y_pred = persistence_predictions(data["val_labels"], input_steps=input_steps, horizon=HORIZON)
+    y_true, y_pred = flatten_valid(y_true, y_pred, data["valid_mask_tensor"].numpy())
+    return compute_metrics(y_true, y_pred, threshold=0.5)["f2"]
 
 
 def build_model_config(cfg, n_features):
@@ -315,6 +335,9 @@ def objective(trial, data, variant, loss):
             raise optuna.TrialPruned()
 
     result = train_and_evaluate(cfg, data, on_epoch_end=on_epoch_end)
+    trial.set_user_attr("best_f2", result["best_f2"])
+    trial.set_user_attr("best_epoch", result["best_epoch"])
+    trial.set_user_attr("best_threshold", result["best_threshold"])
     return result["best_val_pr_auc"]
 
 
@@ -333,6 +356,10 @@ def main():
     print(f"Tuning variant={args.variant}, loss={args.loss}, trials={args.n_trials}")
     data = prepare_data()
 
+    # Use the trials' input_steps: a different value would score persistence on different windows
+    bar_f2 = persistence_f2(data, input_steps=TrialConfig().input_steps)
+    print("Persistence F2 (bar to beat):", bar_f2)
+
     # Keep "maximize" while scoring on PR-AUC: "minimize" would silently search for the worst settings
     study = optuna.create_study(
         direction="maximize",
@@ -346,6 +373,9 @@ def main():
     for k, v in study.best_params.items():
         print(f"  {k}: {v}")
 
+    best = study.best_trial.user_attrs
+    print(f"Best trial F2: {best['best_f2']} at epoch {best['best_epoch']} (threshold {best['best_threshold']})")
+
     out_path = f"src/models/bushfire/checkpoints/optuna_best_params_{args.variant}_{args.loss}.json"
     with open(out_path, "w") as f:
         json.dump({
@@ -353,6 +383,10 @@ def main():
             "loss": args.loss,
             "value": study.best_value,
             "params": study.best_params,
+            "best_f2": best["best_f2"],
+            "best_epoch": best["best_epoch"],
+            "best_threshold": best["best_threshold"],
+            "persistence_f2": bar_f2,
         }, f, indent=2)
     print("Saved best params to", out_path)
 
