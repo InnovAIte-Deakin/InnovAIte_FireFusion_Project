@@ -36,7 +36,7 @@ from .ts_convlstm_forecaster_train import (
     predict,
 )
 
-N_TRIALS = 30
+N_TRIALS = 10
 MAX_EPOCHS = 40
 MIN_EPOCHS = 25
 PATIENCE = 10
@@ -174,6 +174,46 @@ def build_criterion(cfg, valid_mask):
     raise ValueError(f"Unknown loss {cfg.loss!r}. Choose from {LOSSES}.")
 
 
+def suggest_config(trial, variant, loss):
+    """
+    Choose one trial's settings from the T3 plan's search space.
+
+    Learning rate and batch size are tuned for every run. On top of those,
+    only the chosen loss's setting and the chosen variant's setting are tuned.
+    Everything else keeps its TrialConfig default.
+
+    Inputs:
+        trial (optuna.Trial): the trial choosing the settings
+        variant (str): one of VARIANTS
+        loss (str): one of LOSSES
+
+    Outputs:
+        TrialConfig: settings for this trial
+    """
+    cfg = TrialConfig(
+        variant=variant,
+        loss=loss,
+        learning_rate=trial.suggest_float("learning_rate", 3e-4, 3e-3, log=True),
+        batch_size=trial.suggest_categorical("batch_size", [2, 4, 8]),
+    )
+
+    if loss == "tversky":
+        cfg.tversky_alpha = trial.suggest_float("tversky_alpha", 0.2, 0.5)
+    elif loss == "focal":
+        cfg.focal_gamma = trial.suggest_float("focal_gamma", 1.0, 3.0, step=1.0)
+    elif loss == "bce":
+        cfg.focal_alpha = trial.suggest_float("focal_alpha", 0.75, 0.95)
+
+    if variant == "bilstm":
+        cfg.bilstm_hidden_size = trial.suggest_categorical("bilstm_hidden_size", [4, 8, 16])
+    elif variant == "biconvlstm":
+        cfg.biconvlstm_hidden_size = trial.suggest_categorical("biconvlstm_hidden_size", [4, 8, 16])
+    elif variant == "attention":
+        cfg.footprint = trial.suggest_categorical("footprint", [5, 7])
+
+    return cfg
+
+
 def train_and_evaluate(cfg, data, on_epoch_end=None):
     """
     Train one model with the given settings and score it on the validation split.
@@ -260,16 +300,8 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
     }
 
 
-def objective(trial, data):
-    cfg = TrialConfig(
-        hidden_size_1=trial.suggest_int("hidden_size_1", 16, 64, step=16),
-        hidden_size_2=trial.suggest_int("hidden_size_2", 8, 32, step=8),
-        dropout=trial.suggest_float("dropout", 0.0, 0.5),
-        learning_rate=trial.suggest_float("learning_rate", 1e-4, 1e-2, log=True),
-        batch_size=trial.suggest_categorical("batch_size", [4, 8, 16, 32]),
-        tversky_alpha=trial.suggest_float("tversky_alpha", 0.1, 0.5),
-        input_steps=trial.suggest_int("input_steps", 10, 40, step=5),
-    )
+def objective(trial, data, variant, loss):
+    cfg = suggest_config(trial, variant, loss)
 
     def on_epoch_end(epoch, metrics):
         # Report the same metric that objective returns (PR-AUC), or pruning and ranking will disagree
@@ -288,9 +320,10 @@ def main():
     # Keep "maximize" while scoring on PR-AUC: "minimize" would silently search for the worst settings
     study = optuna.create_study(
         direction="maximize",
+        sampler=optuna.samplers.TPESampler(n_startup_trials=5, seed=42),
         pruner=optuna.pruners.MedianPruner(n_warmup_steps=MIN_EPOCHS),
     )
-    study.optimize(lambda trial: objective(trial, data), n_trials=N_TRIALS)
+    study.optimize(lambda trial: objective(trial, data, "baseline", "tversky"), n_trials=N_TRIALS)
 
     print("\nBest val PR-AUC:", study.best_value)
     print("Best params:")
