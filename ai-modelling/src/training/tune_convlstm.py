@@ -5,8 +5,7 @@ Tunes one model variant with one loss per study, following the T3 tuning
 plan (docs/t3_tuning_training_plan.md): scored on validation PR-AUC, up to
 MAX_EPOCHS per trial with a MIN_EPOCHS floor, TPE sampler and median pruner.
 
-Usage (from ai-modelling/):
-    pip install -r requirements.txt
+Usage (from ai-modelling/, with the virtual environment from README.md active):
     python -m src.training.tune_convlstm --variant baseline --loss tversky
     python -m src.training.tune_convlstm --variant attention --loss focal --n-trials 13
 
