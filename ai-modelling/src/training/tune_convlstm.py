@@ -1,14 +1,20 @@
 """
-Optuna hyperparameter tuning for the BASELINE ConvLSTM bushfire classifier.
+Optuna hyperparameter tuning for the ConvLSTM bushfire classifier.
 
-Tunes only the baseline architecture from ts_convlstm_forecaster.py:
-attention="none", use_bilstm=False, use_biconvlstm=False.
+Tunes one model variant with one loss per study, following the T3 tuning
+plan (docs/t3_tuning_training_plan.md): scored on validation PR-AUC, up to
+MAX_EPOCHS per trial with a MIN_EPOCHS floor, TPE sampler and median pruner.
 
-Usage:
-    pip install optuna
-    python -m src.training.tune_convlstm
+Usage (from ai-modelling/):
+    pip install -r requirements.txt
+    python -m src.training.tune_convlstm --variant baseline --loss tversky
+    python -m src.training.tune_convlstm --variant attention --loss focal --n-trials 13
+
+Variants: baseline, bilstm, biconvlstm, attention
+Losses: tversky, focal, bce (weighted BCE)
 """
 
+import argparse
 import json
 import os
 from dataclasses import dataclass
@@ -313,8 +319,19 @@ def objective(trial, data, variant, loss):
     return result["best_val_pr_auc"]
 
 
+def parse_args():
+    """Read the variant, loss and number of trials from the command line."""
+    parser = argparse.ArgumentParser(description="Tune one ConvLSTM variant with Optuna.")
+    parser.add_argument("--variant", choices=VARIANTS, default="baseline", help="model variant to tune")
+    parser.add_argument("--loss", choices=LOSSES, default="tversky", help="loss to train with")
+    parser.add_argument("--n-trials", type=int, default=N_TRIALS, help="number of trials in the study")
+    return parser.parse_args()
+
+
 def main():
+    args = parse_args()
     print("Using device:", DEVICE)
+    print(f"Tuning variant={args.variant}, loss={args.loss}, trials={args.n_trials}")
     data = prepare_data()
 
     # Keep "maximize" while scoring on PR-AUC: "minimize" would silently search for the worst settings
@@ -323,15 +340,22 @@ def main():
         sampler=optuna.samplers.TPESampler(n_startup_trials=5, seed=42),
         pruner=optuna.pruners.MedianPruner(n_warmup_steps=MIN_EPOCHS),
     )
-    study.optimize(lambda trial: objective(trial, data, "baseline", "tversky"), n_trials=N_TRIALS)
+    study.optimize(lambda trial: objective(trial, data, args.variant, args.loss), n_trials=args.n_trials)
 
     print("\nBest val PR-AUC:", study.best_value)
     print("Best params:")
     for k, v in study.best_params.items():
         print(f"  {k}: {v}")
 
-    with open("src/models/bushfire/checkpoints/optuna_best_params.json", "w") as f:
-        json.dump({"value": study.best_value, "params": study.best_params}, f, indent=2)
+    out_path = f"src/models/bushfire/checkpoints/optuna_best_params_{args.variant}_{args.loss}.json"
+    with open(out_path, "w") as f:
+        json.dump({
+            "variant": args.variant,
+            "loss": args.loss,
+            "value": study.best_value,
+            "params": study.best_params,
+        }, f, indent=2)
+    print("Saved best params to", out_path)
 
 
 if __name__ == "__main__":
