@@ -28,6 +28,7 @@ from .ts_convlstm_forecaster_train import (
     DEVICE,
     GriddedTimeSeriesDataset,
     MaskedTverskyLoss,
+    MaskedFocalLoss,
     load_and_format_gridded_data,
     load_and_format_label_grid,
     train_one_epoch,
@@ -40,6 +41,7 @@ MAX_EPOCHS = 40
 MIN_EPOCHS = 25
 PATIENCE = 10
 VARIANTS = ("baseline", "bilstm", "biconvlstm", "attention")
+LOSSES = ("tversky", "focal", "bce")
 
 
 @dataclass
@@ -151,6 +153,27 @@ def build_model_config(cfg, n_features):
     )
 
 
+def build_criterion(cfg, valid_mask):
+    """
+    Build the loss named in cfg.loss.
+
+    Inputs:
+        cfg (TrialConfig): settings for this run
+        valid_mask (torch.Tensor): [H, W] boolean, True where cells count towards the loss
+
+    Outputs:
+        nn.Module: the loss, not yet moved to DEVICE
+    """
+    if cfg.loss == "tversky":
+        return MaskedTverskyLoss(valid_mask, alpha=cfg.tversky_alpha, beta=1 - cfg.tversky_alpha)
+    if cfg.loss == "focal":
+        return MaskedFocalLoss(valid_mask, alpha=cfg.focal_alpha, gamma=cfg.focal_gamma)
+    if cfg.loss == "bce":
+        # Keep gamma=0: that is what turns focal loss into weighted BCE, so passing cfg.focal_gamma here would make it focal loss
+        return MaskedFocalLoss(valid_mask, alpha=cfg.focal_alpha, gamma=0.0)
+    raise ValueError(f"Unknown loss {cfg.loss!r}. Choose from {LOSSES}.")
+
+
 def train_and_evaluate(cfg, data, on_epoch_end=None):
     """
     Train one model with the given settings and score it on the validation split.
@@ -183,11 +206,7 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
 
     model_config = build_model_config(cfg, data["n_features"])
     model = MultivariateTSForecaster(model_config).to(DEVICE)
-    criterion = MaskedTverskyLoss(
-        data["valid_mask_tensor"],
-        alpha=cfg.tversky_alpha,
-        beta=1 - cfg.tversky_alpha,
-    ).to(DEVICE)
+    criterion = build_criterion(cfg, data["valid_mask_tensor"]).to(DEVICE)
     optimizer = torch.optim.Adam(model.parameters(), lr=cfg.learning_rate)
 
     valid_mask = data["valid_mask_tensor"].numpy()
