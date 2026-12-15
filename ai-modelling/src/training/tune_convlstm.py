@@ -39,6 +39,7 @@ N_TRIALS = 30
 MAX_EPOCHS = 40
 MIN_EPOCHS = 25
 PATIENCE = 10
+VARIANTS = ("baseline", "bilstm", "biconvlstm", "attention")
 
 
 @dataclass
@@ -119,6 +120,37 @@ def prepare_data():
     }
 
 
+def build_model_config(cfg, n_features):
+    """
+    Build the ForecasterConfig for the variant named in cfg.variant.
+
+    Inputs:
+        cfg (TrialConfig): settings for this run
+        n_features (int): number of weather features, before the label channel is added
+
+    Outputs:
+        ForecasterConfig: model settings for MultivariateTSForecaster
+    """
+    if cfg.variant not in VARIANTS:
+        raise ValueError(f"Unknown variant {cfg.variant!r}. Choose from {VARIANTS}.")
+
+    return ForecasterConfig(
+        input_channels=n_features + 1,
+        horizon=HORIZON,
+        output_channels=1,
+        hidden_size_1=cfg.hidden_size_1,
+        hidden_size_2=cfg.hidden_size_2,
+        dropout=cfg.dropout,
+        # Always pass attention: ForecasterConfig defaults to "patchwise", so leaving it out adds attention to every variant
+        attention="patchwise" if cfg.variant == "attention" else "none",
+        footprint=cfg.footprint,
+        use_bilstm=cfg.variant == "bilstm",
+        bilstm_hidden_size=cfg.bilstm_hidden_size,
+        use_biconvlstm=cfg.variant == "biconvlstm",
+        biconvlstm_hidden_size=cfg.biconvlstm_hidden_size,
+    )
+
+
 def train_and_evaluate(cfg, data, on_epoch_end=None):
     """
     Train one model with the given settings and score it on the validation split.
@@ -149,17 +181,7 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
     train_loader = DataLoader(train_ds, batch_size=cfg.batch_size, shuffle=True)
     val_loader = DataLoader(val_ds, batch_size=cfg.batch_size, shuffle=False)
 
-    model_config = ForecasterConfig(
-        input_channels=data["n_features"] + 1,
-        horizon=HORIZON,
-        output_channels=1,
-        hidden_size_1=cfg.hidden_size_1,
-        hidden_size_2=cfg.hidden_size_2,
-        dropout=cfg.dropout,
-        attention="none",
-        use_bilstm=False,
-        use_biconvlstm=False,
-    )
+    model_config = build_model_config(cfg, data["n_features"])
     model = MultivariateTSForecaster(model_config).to(DEVICE)
     criterion = MaskedTverskyLoss(
         data["valid_mask_tensor"],
