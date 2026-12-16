@@ -16,10 +16,12 @@ Losses: tversky, focal, bce (weighted BCE)
 import argparse
 import json
 import os
-from dataclasses import dataclass
+import time
+from dataclasses import asdict, dataclass
 import numpy as np
 import optuna
 import torch
+import wandb
 from torch.utils.data import DataLoader
 from sklearn.preprocessing import StandardScaler
 from ..models.bushfire.ts_convlstm_forecaster import ForecasterConfig, MultivariateTSForecaster
@@ -47,6 +49,7 @@ MIN_EPOCHS = 25
 PATIENCE = 10
 VARIANTS = ("baseline", "bilstm", "biconvlstm", "attention")
 LOSSES = ("tversky", "focal", "bce")
+WANDB_PROJECT = "firefusion-bushfire-tuning"
 
 
 @dataclass
@@ -332,20 +335,55 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
     }
 
 
-def objective(trial, data, variant, loss):
+def objective(trial, data, variant, loss, group, bar_f2):
+    """
+    Run one Optuna trial and track it as one W&B run.
+
+    Inputs:
+        trial (optuna.Trial): the trial choosing the settings
+        data (dict): output of prepare_data()
+        variant (str): one of VARIANTS
+        loss (str): one of LOSSES
+        group (str): W&B group for this study, so its trials appear together
+        bar_f2 (float or None): persistence F2, stored with each run for comparison
+
+    Outputs:
+        float: best validation PR-AUC of the trial
+    """
     cfg = suggest_config(trial, variant, loss)
+    run = wandb.init(
+        project=WANDB_PROJECT,
+        group=group,
+        name=f"trial-{trial.number}",
+        config=asdict(cfg),
+    )
+    run.summary["persistence_f2"] = bar_f2
+    start = time.time()
+    end_reason = "failed"
 
-    def on_epoch_end(epoch, metrics):
-        # Report the same metric that objective returns (PR-AUC), or pruning and ranking will disagree
-        trial.report(metrics["val_pr_auc"], epoch)
-        if trial.should_prune():
-            raise optuna.TrialPruned()
+    try:
+        def on_epoch_end(epoch, metrics):
+            run.log(metrics, step=epoch)
+            # Report the same metric that objective returns (PR-AUC), or pruning and ranking will disagree
+            trial.report(metrics["val_pr_auc"], epoch)
+            if trial.should_prune():
+                raise optuna.TrialPruned()
 
-    result = train_and_evaluate(cfg, data, on_epoch_end=on_epoch_end)
-    trial.set_user_attr("best_f2", result["best_f2"])
-    trial.set_user_attr("best_epoch", result["best_epoch"])
-    trial.set_user_attr("best_threshold", result["best_threshold"])
-    return result["best_val_pr_auc"]
+        result = train_and_evaluate(cfg, data, on_epoch_end=on_epoch_end)
+        end_reason = "completed"
+        run.summary.update(result)
+        trial.set_user_attr("best_f2", result["best_f2"])
+        trial.set_user_attr("best_epoch", result["best_epoch"])
+        trial.set_user_attr("best_threshold", result["best_threshold"])
+        return result["best_val_pr_auc"]
+    except optuna.TrialPruned:
+        end_reason = "pruned"
+        raise
+    finally:
+        run.summary["end_reason"] = end_reason
+        run.summary["runtime_min"] = (time.time() - start) / 60
+        # Always finish the run here: if a pruned or crashed trial leaves it open, wandb.init returns that same run, and the next trial logs into it
+        run.finish()
 
 
 def parse_args():
@@ -373,7 +411,11 @@ def main():
         sampler=optuna.samplers.TPESampler(n_startup_trials=5, seed=42),
         pruner=optuna.pruners.MedianPruner(n_warmup_steps=MIN_EPOCHS),
     )
-    study.optimize(lambda trial: objective(trial, data, args.variant, args.loss), n_trials=args.n_trials)
+    group = f"{args.variant}-{args.loss}"
+    study.optimize(
+        lambda trial: objective(trial, data, args.variant, args.loss, group, bar_f2),
+        n_trials=args.n_trials,
+    )
 
     print("\nBest val PR-AUC:", study.best_value)
     print("Best params:")
