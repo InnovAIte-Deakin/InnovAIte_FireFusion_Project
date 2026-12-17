@@ -36,6 +36,16 @@ The primary focus for Sprint 1 is to improve and integrate the **bushfire foreca
  
 ---
 
+## License
+
+FireFusion's original software is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). Preserve the license and applicable copyright notices when redistributing the software.
+
+Third-party code, dependencies, and assets retain their applicable licenses and notices. Check the source and redistribution terms for datasets, derived data, imagery, model weights, and checkpoints before sharing those materials.
+
+If you run a modified version that users interact with over a network, section 13 requires offering those users prominent, free access to the Corresponding Source for the version they are using. For the dashboard, a visible **Source code** link to the deployed revision or its source archive is one way to make that offer. Include the scripts and configuration needed to build, install, and run that version as required by the license.
+
+---
+
 ## GitHub Version Control Guidelines
 
 This document outlines the version control strategy used in this project. It defines branch structure, development workflow, pull request process, and access control to ensure consistency across the team.
