@@ -34,6 +34,63 @@ Tracking is optional: the script still runs without a W&B login.
 
 The Misinformation stream's Hugging Face training can log to the same W&B account by setting `report_to="wandb"`. Shared naming conventions are covered in the separate shared-setup card.
 
+## Local setup (optional)
+
+Runs go to the shared W&B account, so everyone on the team can see them. On a personal computer, set two environment variables before running so your details are not uploaded:
+
+- `WANDB__DISABLE_META=true` stops W&B recording system details such as your username, file paths and git remote. Note the double underscore.
+- `WANDB_HOST=laptop` replaces your computer's name, which often contains your own name, with `laptop`.
+
+Leave both unset on the GCP machine: it holds no personal details, and its machine details help confirm which runs used the L4.
+
+### Setting them for one terminal session
+
+Each terminal needs them set again after it is closed.
+
+**macOS / Linux:**
+
+```bash
+export WANDB__DISABLE_META=true
+export WANDB_HOST=laptop
+```
+
+**Windows (PowerShell):**
+
+```powershell
+$env:WANDB__DISABLE_META="true"
+$env:WANDB_HOST="laptop"
+```
+
+### Setting them permanently
+
+- **macOS:** add the two `export` lines to `~/.zshrc`, then open a new terminal.
+- **Linux:** add the two `export` lines to `~/.bashrc`, then open a new terminal.
+- **Windows:** search for "Edit environment variables for your account", add both under *User variables*, then open a new terminal.
+
+To check they are set, run `echo $WANDB_HOST` (macOS/Linux) or `echo $env:WANDB_HOST` (PowerShell). It should print `laptop`.
+
+### Running without W&B
+
+Log in once with `wandb login` before your first tracked run. Without a login, the script stops at the first trial and waits for an answer.
+
+For smoke tests, or anything that should not appear in the shared project, set `WANDB_MODE`:
+
+- `disabled`: nothing is saved. The script runs exactly as normal otherwise.
+- `offline`: runs are saved only in the local `wandb/` folder, and can be uploaded later with `wandb sync`.
+
+**macOS / Linux** (applies to this one command only):
+
+```bash
+WANDB_MODE=disabled python -m src.training.tune_convlstm --variant bilstm --n-trials 1
+```
+
+**Windows (PowerShell)** (applies until the terminal is closed, or until removed with `Remove-Item Env:WANDB_MODE`):
+
+```powershell
+$env:WANDB_MODE="disabled"
+python -m src.training.tune_convlstm --variant bilstm --n-trials 1
+```
+
 ## Where tracking fits in the plan
 
 | Plan step | What tracking provides |

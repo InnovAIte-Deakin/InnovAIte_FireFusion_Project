@@ -11,6 +11,17 @@ Usage (from ai-modelling/, with the virtual environment from README.md active):
 
 Variants: baseline, bilstm, biconvlstm, attention
 Losses: tversky, focal, bce (weighted BCE)
+
+W&B tracking:
+    Log in once with `wandb login` before the first run, or the script will stop
+    at the first trial and wait for an answer. To run without W&B, set
+    WANDB_MODE=disabled (or WANDB_MODE=offline to keep runs local for a later
+    `wandb sync`). On a personal computer, also set WANDB__DISABLE_META=true and
+    WANDB_HOST=laptop so your computer name, username and file paths are not
+    uploaded. See "Local setup" in docs/tuning_workflow.md.
+
+    Example (macOS/Linux):
+        WANDB_MODE=disabled python -m src.training.tune_convlstm --variant bilstm --n-trials 1
 """
 
 import argparse
