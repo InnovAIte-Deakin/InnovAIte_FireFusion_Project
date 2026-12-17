@@ -14,6 +14,7 @@ Losses: tversky, focal, bce (weighted BCE)
 """
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 import time
@@ -405,13 +406,17 @@ def main():
     bar_f2 = persistence_f2(data, input_steps=TrialConfig().input_steps)
     print("Persistence F2 (bar to beat):", bar_f2)
 
+    # Stamp the group in UTC: the laptop and GCP use different time zones, so local time would sort studies out of order
+    started = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
+    group = f"{args.variant}-{args.loss}-{started}"
+
     # Keep "maximize" while scoring on PR-AUC: "minimize" would silently search for the worst settings
     study = optuna.create_study(
+        study_name=group,
         direction="maximize",
         sampler=optuna.samplers.TPESampler(n_startup_trials=5, seed=42),
         pruner=optuna.pruners.MedianPruner(n_warmup_steps=MIN_EPOCHS),
     )
-    group = f"{args.variant}-{args.loss}"
     study.optimize(
         lambda trial: objective(trial, data, args.variant, args.loss, group, bar_f2),
         n_trials=args.n_trials,
