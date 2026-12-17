@@ -37,19 +37,22 @@ for path in post["image_paths"]:
 - The 140 posts with multiple images retain their ordered image lists. Score each post once. One training post has an empty text field after URL removal and still has an image and a label.
 - The benchmark covers international news events. Its scores describe performance on those events. Australian bushfire claim verification needs its own evaluation set.
 
-## Verify or export
+## Prepare MediaEval 2015
 
-The [Python script](prepare_mediaeval.py) works with Python 3.10+ and Pillow. With your Python environment active, run this command from the repository root to check all records, image references, pixel hashes, labels and split boundaries.
-
-```powershell
-python ai-modelling/src/data/misinformation/multi-modal/prepare_mediaeval.py
-```
-
-To create a verified copy with the same relative image paths, supply a destination directory.
+The bundled files are ready to use. To rebuild them, run the [preparation script](prepare_mediaeval.py) from the repository root with Python 3.10+ and Pillow. Choose a new output folder.
 
 ```powershell
-python ai-modelling/src/data/misinformation/multi-modal/prepare_mediaeval.py --output ./mediaeval-export
+python ai-modelling/src/data/misinformation/multi-modal/prepare_mediaeval.py --project-root ./FireFusion --output ./mediaeval2015-rebuilt
 ```
+
+Replace `./FireFusion` with the workspace containing the original images and the two review files under `data/processed/sprint1_review/multimodal-claim-image/`. The review files and source images are separate from the bundled dataset.
+
+- `mediaeval_verified_pairs.jsonl` supplies the posts, labels and image paths relative to the workspace.
+- `mediaeval_comparison_splits.jsonl` supplies the split and group for each post ID.
+
+The script skips duplicate IDs, invalid labels and posts without image references. It decodes HTML, removes links, cleans up spacing and converts images to RGB PNGs. Two pairs of Hurricane Sandy photos show the same scenes in different versions. To keep each pair together, 336 posts move from validation to the matching training groups. The official test posts stay in the test set.
+
+The output contains `train.jsonl`, `validation.jsonl`, `test.jsonl`, `image_sources.jsonl` and an `images/` folder.
 
 ## Attribution
 
