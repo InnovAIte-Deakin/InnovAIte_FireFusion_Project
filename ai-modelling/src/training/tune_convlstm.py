@@ -59,6 +59,10 @@ N_TRIALS = 10
 MAX_EPOCHS = 40
 MIN_EPOCHS = 25
 PATIENCE = 10
+# --quick: just enough epochs to check the pipeline end to end, not to tune
+QUICK_MAX_EPOCHS = 2
+QUICK_MIN_EPOCHS = 1
+QUICK_PATIENCE = 1
 VARIANTS = ("baseline", "bilstm", "biconvlstm", "attention")
 LOSSES = ("tversky", "focal", "bce")
 WANDB_PROJECT = "firefusion-bushfire-tuning"
@@ -356,7 +360,7 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
     }
 
 
-def objective(trial, data, variant, loss, group, bar_f2):
+def objective(trial, data, variant, loss, group, bar_f2, quick):
     """
     Run one Optuna trial and track it as one W&B run.
 
@@ -367,11 +371,18 @@ def objective(trial, data, variant, loss, group, bar_f2):
         loss (str): one of LOSSES
         group (str): W&B group for this study, so its trials appear together
         bar_f2 (float or None): persistence F2, stored with each run for comparison
+        quick (bool): if True, use the short stopping rules from --quick
 
     Outputs:
         float: best validation PR-AUC of the trial
     """
     cfg = suggest_config(trial, variant, loss)
+    # Apply --quick before wandb.init: config=asdict(cfg) is uploaded there, so changing cfg afterwards would log the plan's stopping rules for a 2-epoch run
+    if quick:
+        cfg.max_epochs = QUICK_MAX_EPOCHS
+        cfg.min_epochs = QUICK_MIN_EPOCHS
+        cfg.patience = QUICK_PATIENCE
+
     run = wandb.init(
         project=WANDB_PROJECT,
         group=group,
@@ -413,13 +424,14 @@ def parse_args():
     parser.add_argument("--variant", choices=VARIANTS, default="baseline", help="model variant to tune")
     parser.add_argument("--loss", choices=LOSSES, default="tversky", help="loss to train with")
     parser.add_argument("--n-trials", type=int, default=N_TRIALS, help="number of trials in the study")
+    parser.add_argument("--quick", action="store_true", help="2 epochs per trial, to check the pipeline end to end")
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
     print("Using device:", DEVICE)
-    print(f"Tuning variant={args.variant}, loss={args.loss}, trials={args.n_trials}")
+    print(f"Tuning variant={args.variant}, loss={args.loss}, trials={args.n_trials}, quick={args.quick}")
     data = prepare_data()
 
     # Use the trials' input_steps: a different value would score persistence on different windows
@@ -438,7 +450,7 @@ def main():
         pruner=optuna.pruners.MedianPruner(n_warmup_steps=MIN_EPOCHS),
     )
     study.optimize(
-        lambda trial: objective(trial, data, args.variant, args.loss, group, bar_f2),
+        lambda trial: objective(trial, data, args.variant, args.loss, group, bar_f2, args.quick),
         n_trials=args.n_trials,
     )
 
