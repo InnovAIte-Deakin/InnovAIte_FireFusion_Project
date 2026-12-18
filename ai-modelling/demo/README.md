@@ -2,7 +2,7 @@
 
 This folder contains the Streamlit interface used to demonstrate FireFusion’s misinformation-detection workflow.
 
-The user enters a bushfire-related claim, and the interface sends it to the existing `/predict/misinformation` API. The multi-task model returns a prediction for each of three tasks — misinformation (`TRUE`/`FALSE`), urgency, and humanitarian category — each with its class, confidence and class probabilities.
+The user enters a bushfire-related claim, and the interface sends it to the existing `/predict/misinformation` API. The multi-task model returns a prediction for each of three tasks — misinformation (`TRUE`/`FALSE`), urgency, and humanitarian category — each with its class, confidence and class probabilities. A legacy single-task checkpoint returns only the misinformation prediction; unsupported urgency and humanitarian tasks are represented as `null` and skipped in the demo.
 
 ## Run the demo
 
@@ -29,7 +29,7 @@ The trained DeBERTa checkpoint configured in `api/config/models.yaml` must be av
 ## Run the tests
 
 ```bash
-python -m pytest tests/test_misinformation_demo.py -v
+python -m pytest tests/test_misinformation_demo.py tests/test_misinformation_single_task.py -v
 ```
 
 To run the interface and existing DeBERTa tests together:

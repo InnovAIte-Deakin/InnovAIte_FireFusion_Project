@@ -94,7 +94,12 @@ def analyse_claim(
     if not isinstance(tasks, dict) or not tasks:
         raise RuntimeError("The API response did not include any task predictions.")
 
+    if "misinfo" not in tasks or tasks["misinfo"] is None:
+        raise RuntimeError("The API response is missing a required misinformation prediction.")
+
     for task_name, task in tasks.items():
+        if task_name in ("urgency", "humanitarian") and task is None:
+            continue
         if not isinstance(task, dict):
             raise RuntimeError(f"The task '{task_name}' has an invalid shape.")
 
@@ -148,17 +153,20 @@ TASK_ORDER = ("misinfo", "urgency", "humanitarian")
 
 
 def ordered_task_names(tasks: dict[str, Any]) -> list[str]:
-    known = [name for name in TASK_ORDER if name in tasks]
-    extra = [name for name in tasks if name not in TASK_ORDER]
+    known = [name for name in TASK_ORDER if tasks.get(name) is not None]
+    extra = [name for name in tasks if name not in TASK_ORDER and tasks[name] is not None]
     return known + extra
 
 
 def display_result(result: dict[str, Any]) -> None:
-    """Display the multi-task prediction returned by the API."""
+    """Display the task predictions available from the selected checkpoint."""
     tasks = result["tasks"]
     task_names = ordered_task_names(tasks)
 
     st.subheader("Predicted labels")
+    unavailable = [TASK_TITLES[name] for name in ("urgency", "humanitarian") if tasks.get(name) is None]
+    if unavailable:
+        st.caption("Not available for this checkpoint: " + ", ".join(unavailable))
 
     label_columns = st.columns(len(task_names))
     for column, task_name in zip(label_columns, task_names):
@@ -241,8 +249,8 @@ def main() -> None:
 
     with st.sidebar:
         st.subheader("Demo information")
-        st.write("Model: DeBERTa multi-task classifier")
-        st.write("Tasks: Misinformation · Urgency · Humanitarian category")
+        st.write("Model: DeBERTa classifier (single-task or multi-task)")
+        st.write("Tasks: Misinformation · Urgency and humanitarian category when supported")
         st.write("API server:")
         st.code("localhost:8080", language=None)
         st.write("Prediction endpoint:")
