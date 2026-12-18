@@ -23,13 +23,13 @@ class TaskPrediction(BaseModel):
     probabilities: dict[str, float]
 
 class MisinformationTaskPredictions(BaseModel):
-    """Predictions specifically only for the misinformation, urgency, and humanitarian tasks."""
+    """Fixed task response; unsupported crisis heads are represented as null."""
 
-    model_config = ConfigDict(extra="forbid") # can input only 3 features: misinformation, urgency and humanitarian
+    model_config = ConfigDict(extra="forbid")
 
     misinfo: TaskPrediction
-    urgency: TaskPrediction 
-    humanitarian: TaskPrediction
+    urgency: TaskPrediction | None = None
+    humanitarian: TaskPrediction | None = None
 
 class MisinformationPostOut(BaseModel):
     model_config = ConfigDict(extra="allow")

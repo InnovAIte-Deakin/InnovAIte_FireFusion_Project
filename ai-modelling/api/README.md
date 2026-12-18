@@ -204,7 +204,10 @@ The request schema requires `id` and `content`; `ts`, `author_name`,
 request fields are rejected. The response `tasks` object has a required `misinfo`
 prediction and optional `urgency` and `humanitarian` predictions. Both crisis tasks
 are returned by enhanced multitask checkpoints; with a legacy single-task
-misinformation checkpoint, the response schema represents them as `null`.
+misinformation checkpoint, the response schema represents them as `null`. The
+`misinfo` prediction is always required; unknown task names are rejected. The
+Streamlit demo displays only available predictions, so a single-task response
+with null crisis predictions is supported.
 
 **Request Body:**
 ```json
