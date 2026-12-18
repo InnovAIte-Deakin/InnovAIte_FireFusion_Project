@@ -130,6 +130,7 @@ Training scripts for all model types.
 | `deberta_train.py` | Fine-tuning script for binary DeBERTa misinformation classification using labelled training data. Evaluates classification performance and saves the trained model. |
 | `deberta_multitask_train.py` | Trains a multitask DeBERTa model with shared encoding and separate classification heads for misinformation, urgency, and humanitarian tasks. Supports optional LoRA fine-tuning. |
 | `ts_convlstm_forecaster_train.py` | Training script for the ConvLSTM spatiotemporal forecaster. |
+| `tune_convlstm.py` | Optuna hyperparameter tuning for the ConvLSTM forecaster, following the T3 tuning plan. Tunes one variant (baseline, BiLSTM, BiConvLSTM, attention) with one loss (Tversky, focal, weighted BCE) per study, scores trials on validation PR-AUC, and tracks each trial as a W&B run. Saves the best settings to `checkpoints/optuna_best_params_{variant}_{loss}.json`. See [`docs/tuning_workflow.md`](docs/tuning_workflow.md). |
 | `LSTM/ts_forecaster_train.py` | Full training pipeline for the multivariate LSTM time-series forecaster. Loads ERA5 climate features, scales data, creates sliding-window sequences (60-step input → 2-step horizon), trains with early stopping, evaluates on the test set in original units (MAE, RMSE, MAPE per feature), and saves the trained model and scaler to `checkpoints/`. |
 
 ### `src/utils/`
@@ -147,6 +148,7 @@ Training scripts for all model types.
 | Geospatial | `earthengine-api >= 1.0.0` |
 | Data | `pandas >= 2.2.0`, `numpy >= 1.26.0` |
 | ML | `scikit-learn >= 1.4.0` |
+| Tuning | `optuna >= 5.1.0`, `wandb >= 0.31.0` |
 | Visualisation | `matplotlib >= 3.8.0` |
 | Notebooks | `ipython >= 8.20.0` |
 | LLM | `openai`, `google-genai` |
@@ -180,6 +182,9 @@ uvicorn api.main:app --reload --host 0.0.0.0 --port 8080
 ```bash
 # Bushfire LSTM forecaster
 python src/training/LSTM/ts_forecaster_train.py
+
+# Bushfire ConvLSTM tuning, run from ai-modelling/ (W&B setup: docs/tuning_workflow.md)
+python -m src.training.tune_convlstm --variant baseline --loss tversky
 
 # Binary misinformation DeBERTa classifier
 python src/training/deberta_train.py --train data/train.json --output-dir checkpoints/misinfo-deberta
