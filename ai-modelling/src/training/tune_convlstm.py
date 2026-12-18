@@ -388,6 +388,7 @@ def objective(trial, data, variant, loss, group, bar_f2, quick):
         group=group,
         name=f"trial-{trial.number}",
         config={**asdict(cfg), "data_path": DATA_PATH, "label_path": LABEL_PATH, "features": FEATURES},
+        tags=["quick"] if quick else None,
     )
     run.summary["persistence_f2"] = bar_f2
     start = time.time()
