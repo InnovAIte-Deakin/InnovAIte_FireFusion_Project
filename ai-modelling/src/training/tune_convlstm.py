@@ -98,6 +98,11 @@ class TrialConfig:
     dropout: float = 0.2
     seed: int = 42                      # same for every trial, so score differences come from the settings
 
+    # Stopping rules: the T3 plan's values by default
+    max_epochs: int = MAX_EPOCHS
+    min_epochs: int = MIN_EPOCHS
+    patience: int = PATIENCE
+
 
 def prepare_data():
     """Load, split, and scale the data once, shared across all trials."""
@@ -306,7 +311,7 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
     best_threshold = None
     best_scores = None
     patience_counter = 0
-    for epoch in range(1, MAX_EPOCHS + 1):
+    for epoch in range(1, cfg.max_epochs + 1):
         train_loss = train_one_epoch(model, train_loader, criterion, optimizer, DEVICE)
         val_loss = evaluate(model, val_loader, criterion, DEVICE)
 
@@ -339,7 +344,7 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
                 "best_val_pr_auc": best_val_pr_auc,
             })
 
-        if epoch >= MIN_EPOCHS and patience_counter >= PATIENCE:
+        if epoch >= cfg.min_epochs and patience_counter >= cfg.patience:
             break
 
     return {
