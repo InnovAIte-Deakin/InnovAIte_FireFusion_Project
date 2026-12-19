@@ -27,6 +27,7 @@ What gets tuned, the search spaces and the GPU budget are set out in the [T3 tun
 
    The same callback logs these values to W&B.
 5. Each trial becomes one W&B run named `trial-N` in the `firefusion-bushfire-tuning` project. All trials in a study share a group named `{variant}-{loss}-{UTC start time}`, for example `baseline-tversky-20261217-0330`, which is also the Optuna study name.
+6. When the study finishes, the best trial's settings and scores are saved to `src/models/bushfire/checkpoints/optuna_best_params_{study name}.json`, with the study name also stored inside the file as `study`. Each study gets its own file, so repeat studies of one variant and loss don't overwrite each other. Final training should be given the file for the study the team chose, rather than picking up the newest one.
 
 **Logged per run:**
 
