@@ -5,11 +5,9 @@ from fastapi import FastAPI, HTTPException
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.routers import hello, fire_data
-from .config.config import environment
 from .internal.services.sql_event_listener import sql_event_listener
 from .internal.services.aggregator_service import AggregatorService
 from .internal.services.messaging_service import MessagingService
-from shared.tracing import setup_tracing
 
 
 # Manage application-level resources that must be created during startup
@@ -59,14 +57,6 @@ app = FastAPI(
     title="Aggregator API",
     version="1.0.0",
     lifespan=init_lifespan_objects,
-)
-
-setup_tracing(
-    app,
-    environment.otel_service_name,
-    enabled=environment.otel_traces_enabled,
-    otlp_endpoint=environment.otel_exporter_otlp_endpoint,
-    instrument_db=True,
 )
 
 # Expose Prometheus-compatible HTTP metrics for platform monitoring.

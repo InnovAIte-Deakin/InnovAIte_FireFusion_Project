@@ -2,18 +2,20 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Build context is backend/ (not this directory) so shared/ is reachable.
-COPY model-api/requirements.txt .
+COPY ./model-api/requirements.txt /app/requirements.txt
 
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
 
-# Create a dedicated non-root user for the application.
+# The existing legacy forecasting service loads a PyTorch LSTM on CPU.
+# Use the official CPU wheel index to avoid installing GPU runtimes.
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 'torch>=2.6,<3'
+
 RUN useradd --create-home --shell /usr/sbin/nologin appuser
 
-COPY model-api/. .
-COPY shared ./shared
+COPY ./model-api/app /app/app
+COPY ./model-api/src /app/src
+COPY ./shared /app/shared
 
-# Ensure the application files are owned by the non-root user.
 RUN chown -R appuser:appuser /app
 
 USER appuser
