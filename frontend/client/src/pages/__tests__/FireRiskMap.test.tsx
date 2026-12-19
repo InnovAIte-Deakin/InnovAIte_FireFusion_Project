@@ -349,4 +349,220 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
     const latest = geoJsonCalls[geoJsonCalls.length - 1];
     expect(latest?.data?.features).toHaveLength(4);
   });
+
+  it("verifies all 5 API risk_factor levels (1..5) and boundary fire_probability values match map colours, legend, IncidentDrawer, and SITREP", async () => {
+    const allFiveLevelsPayload = {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          geometry: {
+            type: "Polygon",
+            coordinates: [[[147.0, -37.2], [147.2, -37.2], [147.2, -37.4], [147.0, -37.4], [147.0, -37.2]]],
+          },
+          properties: { risk_factor: 1, fire_probability: 1.0 },
+        },
+        {
+          type: "Feature",
+          geometry: {
+            type: "Polygon",
+            coordinates: [[[146.0, -37.2], [146.2, -37.2], [146.2, -37.4], [146.0, -37.4], [146.0, -37.2]]],
+          },
+          properties: { risk_factor: 2, fire_probability: 0.78 },
+        },
+        {
+          type: "Feature",
+          geometry: {
+            type: "Polygon",
+            coordinates: [[[145.0, -37.2], [145.2, -37.2], [145.2, -37.4], [145.0, -37.4], [145.0, -37.2]]],
+          },
+          properties: { risk_factor: 3, fire_probability: 0.5 },
+        },
+        {
+          type: "Feature",
+          geometry: {
+            type: "Polygon",
+            coordinates: [[[144.0, -37.2], [144.2, -37.2], [144.2, -37.4], [144.0, -37.4], [144.0, -37.2]]],
+          },
+          properties: { risk_factor: 4, fire_probability: 0.2 },
+        },
+        {
+          type: "Feature",
+          geometry: {
+            type: "Polygon",
+            coordinates: [[[143.0, -37.2], [143.2, -37.2], [143.2, -37.4], [143.0, -37.4], [143.0, -37.2]]],
+          },
+          properties: { risk_factor: 5, fire_probability: 0.0 },
+        },
+      ],
+      meta: {
+        status: "live",
+        generated_at: "2026-12-19T12:00:00+00:00",
+        age_seconds: 30,
+        stale_after_seconds: 900,
+      },
+    };
+
+    mockGetCurrent.mockResolvedValue(allFiveLevelsPayload);
+    renderFireRiskMap();
+
+    await waitFor(() => {
+      const latest = geoJsonCalls[geoJsonCalls.length - 1];
+      expect(latest?.data?.features).toHaveLength(5);
+    });
+
+    const expectedLevels = [
+      { risk: 1, color: "#cc2e2e", label: "Level 1: Extreme", prob: "100%" },
+      { risk: 2, color: "#cd5c00", label: "Level 2: High", prob: "78%" },
+      { risk: 3, color: "#ffd043", label: "Level 3: Medium", prob: "50%" },
+      { risk: 4, color: "#37d90f", label: "Level 4: Low", prob: "20%" },
+      { risk: 5, color: "#95a5a6", label: "Level 5: Very Low", prob: "0%" },
+    ];
+
+    const latestCall = geoJsonCalls[geoJsonCalls.length - 1];
+
+    // 1. Verify each API polygon's map style colour & IncidentDrawer display match the API payload
+    expectedLevels.forEach((exp, idx) => {
+      const feature = latestCall.data.features[idx];
+      expect(feature.properties.risk_factor).toBe(exp.risk);
+      expect(latestCall.options.style(feature).color).toBe(exp.color);
+      expect(latestCall.options.style(feature).fillColor).toBe(exp.color);
+
+      act(() => {
+        featureClickHandlers.get(idx)();
+      });
+
+      const drawer = screen.getByLabelText("Incident Detail Panel");
+      expect(drawer).toHaveTextContent(exp.label);
+      expect(drawer).toHaveTextContent(exp.prob);
+    });
+
+    // 2. Verify SITREP modal table rows match all 5 API risk levels and probabilities in severity order
+    fireEvent.click(screen.getByRole("button", { name: /SITREP/i }));
+    const rows = screen.getAllByRole("row");
+    expect(rows).toHaveLength(6); // 1 header + 5 sectors
+    expectedLevels.forEach((exp, idx) => {
+      expect(rows[idx + 1]).toHaveTextContent(exp.label);
+      expect(rows[idx + 1]).toHaveTextContent(exp.prob);
+    });
+  });
+
+  it("filters rendered GeoJSON polygons accurately when toggling risk levels in MapLegend and resets with Show All", async () => {
+    mockGetCurrent.mockResolvedValue(LIVE_BACKEND_GEOJSON);
+    renderFireRiskMap();
+
+    await waitFor(() => {
+      const latest = geoJsonCalls[geoJsonCalls.length - 1];
+      expect(latest?.data?.features).toHaveLength(2);
+    });
+
+    // Toggle off Level 1: Extreme in MapLegend
+    fireEvent.click(screen.getByRole("button", { name: /Level 1: Extreme/i }));
+
+    await waitFor(() => {
+      const latest = geoJsonCalls[geoJsonCalls.length - 1];
+      expect(latest.options.filter({ properties: { risk_factor: 1 } })).toBe(false);
+      expect(latest.options.filter({ properties: { risk_factor: 3 } })).toBe(true);
+    });
+
+    // Reset filter with Show All
+    fireEvent.click(screen.getByRole("button", { name: /Show All/i }));
+
+    await waitFor(() => {
+      const latest = geoJsonCalls[geoJsonCalls.length - 1];
+      expect(latest.options.filter({ properties: { risk_factor: 1 } })).toBe(true);
+      expect(latest.options.filter({ properties: { risk_factor: 3 } })).toBe(true);
+    });
+  });
+
+  it("hides CriticalAlertBanner when API response contains only non-extreme risk levels (2..5)", async () => {
+    mockGetCurrent.mockResolvedValue({
+      type: "FeatureCollection",
+      features: [
+        {
+          ...LIVE_BACKEND_GEOJSON.features[0],
+          properties: { risk_factor: 2, fire_probability: 0.72 },
+        },
+        {
+          ...LIVE_BACKEND_GEOJSON.features[1],
+          properties: { risk_factor: 4, fire_probability: 0.15 },
+        },
+      ],
+      meta: {
+        status: "live",
+        generated_at: "2026-12-19T12:00:00+00:00",
+        age_seconds: 15,
+        stale_after_seconds: 900,
+      },
+    });
+
+    renderFireRiskMap();
+
+    await waitFor(() => {
+      const latest = geoJsonCalls[geoJsonCalls.length - 1];
+      expect(latest?.data?.features).toHaveLength(2);
+    });
+
+    expect(screen.queryByText(/Extreme Risk Active:/i)).not.toBeInTheDocument();
+  });
+
+  it("updates displayed risk colours, alert count, and SITREP values when WebSocket pushes risk escalation", async () => {
+    mockGetCurrent.mockResolvedValue({
+      type: "FeatureCollection",
+      features: [
+        {
+          ...LIVE_BACKEND_GEOJSON.features[0],
+          properties: { risk_factor: 3, fire_probability: 0.45 },
+        },
+      ],
+      meta: {
+        status: "live",
+        generated_at: "2026-12-19T12:00:00+00:00",
+        age_seconds: 10,
+        stale_after_seconds: 900,
+      },
+    });
+
+    renderFireRiskMap();
+
+    await waitFor(() => {
+      const latest = geoJsonCalls[geoJsonCalls.length - 1];
+      expect(latest?.data?.features).toHaveLength(1);
+    });
+    expect(screen.queryByText(/Extreme Risk Active:/i)).not.toBeInTheDocument();
+
+    // Push escalated risk_factor: 1 (95%) over WebSocket
+    act(() => {
+      wsInstances[0].onopen?.();
+      wsInstances[0].onmessage?.({
+        data: JSON.stringify({
+          type: "FeatureCollection",
+          features: [
+            {
+              ...LIVE_BACKEND_GEOJSON.features[0],
+              properties: { risk_factor: 1, fire_probability: 0.95 },
+            },
+          ],
+          meta: {
+            status: "live",
+            generated_at: "2026-12-19T12:01:00+00:00",
+            age_seconds: 0,
+            stale_after_seconds: 900,
+          },
+        }),
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/1 zone\(s\) under Catastrophic conditions/i)).toBeInTheDocument();
+    });
+
+    const latestCall = geoJsonCalls[geoJsonCalls.length - 1];
+    expect(latestCall.options.style(latestCall.data.features[0]).color).toBe("#cc2e2e");
+
+    fireEvent.click(screen.getByRole("button", { name: /SITREP/i }));
+    const rows = screen.getAllByRole("row");
+    expect(rows[1]).toHaveTextContent("Level 1: Extreme");
+    expect(rows[1]).toHaveTextContent("95%");
+  });
 });
