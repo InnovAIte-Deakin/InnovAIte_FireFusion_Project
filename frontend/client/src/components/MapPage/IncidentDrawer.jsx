@@ -60,16 +60,38 @@ const RISK_MAP = {
   }
 };
 
-export default function IncidentDrawer({ zone, onClose, onFocusZone }) {
+function formatUpdatedLabel(forecastMeta) {
+  if (!forecastMeta) return 'Live telemetry';
+  if (forecastMeta.status === 'fallback') return 'Demo fallback';
+  if (typeof forecastMeta.age_seconds === 'number') {
+    if (forecastMeta.age_seconds < 60) return 'Updated just now';
+    const mins = Math.floor(forecastMeta.age_seconds / 60);
+    if (mins < 60) return `Updated ${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    return `Updated ${hrs}h ${mins % 60}m ago`;
+  }
+  if (forecastMeta.status === 'stale') return 'Stale forecast';
+  return 'Live telemetry';
+}
+
+export default function IncidentDrawer({ zone, forecastMeta, onClose, onFocusZone }) {
   if (!zone) return null;
 
   const riskNum = zone.properties?.risk_factor || 3;
   const meta = RISK_MAP[riskNum] || RISK_MAP[3];
 
   const zoneName = zone.properties?.name || `Victorian Fire Sector ${zone.properties?.id || '#' + riskNum}`;
-  const coordinatesStr = zone.properties?.center 
-    ? `${zone.properties.center[0].toFixed(3)}° S, ${zone.properties.center[1].toFixed(3)}° E`
+  const coordinatesStr = zone.properties?.center
+    ? `${Math.abs(zone.properties.center[0]).toFixed(3)}° S, ${Math.abs(zone.properties.center[1]).toFixed(3)}° E`
     : 'Victoria, Australia';
+
+  const areaHa = zone.properties?.areaHa ?? meta.areaHa;
+  const containment = zone.properties?.containment ?? meta.containment;
+  const hasFireProbability = typeof zone.properties?.fire_probability === 'number';
+  const fireProbabilityText = hasFireProbability
+    ? `${Math.round(zone.properties.fire_probability * 100)}%`
+    : 'Not supplied';
+  const updatedLabel = formatUpdatedLabel(forecastMeta);
 
   return (
     <aside className="incident-drawer-wrap" aria-label="Incident Detail Panel">
@@ -85,7 +107,7 @@ export default function IncidentDrawer({ zone, onClose, onFocusZone }) {
           </span>
           <span className="incident-updated-tag">
             <Clock size={12} />
-            Updated 3m ago
+            {updatedLabel}
           </span>
         </div>
 
@@ -122,20 +144,20 @@ export default function IncidentDrawer({ zone, onClose, onFocusZone }) {
         {/* Metrics Grid */}
         <div className="incident-metrics-grid">
           <div className="metric-card">
+            <span className="metric-label">AI Fire Probability</span>
+            <strong className="metric-value">{fireProbabilityText}</strong>
+          </div>
+          <div className="metric-card">
             <span className="metric-label">Estimated Burn Area</span>
-            <strong className="metric-value">{meta.areaHa.toLocaleString()} ha</strong>
+            <strong className="metric-value">{areaHa.toLocaleString()} ha</strong>
           </div>
           <div className="metric-card">
             <span className="metric-label">Containment Line</span>
-            <strong className="metric-value">{meta.containment}%</strong>
+            <strong className="metric-value">{containment}%</strong>
           </div>
           <div className="metric-card">
             <span className="metric-label">Wind Gust Exposure</span>
             <strong className="metric-value">45 km/h NW</strong>
-          </div>
-          <div className="metric-card">
-            <span className="metric-label">Relative Humidity</span>
-            <strong className="metric-value">18% (Critical)</strong>
           </div>
         </div>
 
@@ -143,13 +165,13 @@ export default function IncidentDrawer({ zone, onClose, onFocusZone }) {
         <div className="containment-bar-section">
           <div className="containment-labels">
             <span>Containment Progress</span>
-            <span>{meta.containment}%</span>
+            <span>{containment}%</span>
           </div>
           <div className="containment-track">
             <div
               className="containment-fill"
               style={{
-                width: `${meta.containment}%`,
+                width: `${containment}%`,
                 backgroundColor: meta.color
               }}
             />

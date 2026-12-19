@@ -50,6 +50,13 @@ app = FastAPI(
     lifespan=init_lifespan_object,
 )
 
+setup_tracing(
+    app,
+    environment.otel_service_name,
+    enabled=environment.otel_traces_enabled,
+    otlp_endpoint=environment.otel_exporter_otlp_endpoint,
+)
+
 # Expose Prometheus-compatible HTTP metrics for platform monitoring.
 # The metrics endpoint is intentionally excluded from API documentation
 # and from its own request instrumentation to avoid scrape-generated noise.

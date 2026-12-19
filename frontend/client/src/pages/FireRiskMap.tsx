@@ -13,20 +13,25 @@ import SituationReportModal from '../components/MapPage/SituationReportModal'
 // Import Layout
 import Layout from "../components/Layout"
 
-// Import WebSocket connection dependency 
+// Import Forecast API & WebSocket helpers
+import forecastApi, {
+  getForecastWebSocketUrl,
+  normaliseForecastCollection,
+} from '../apis/forecast-api'
 import ReconnectingWebSocket from 'reconnecting-websocket'
 
 // Import Leaflet
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 
-interface ZoneFeature {
+export interface ZoneFeature {
   type: "Feature";
   properties: {
     id?: string;
     name?: string;
     risk_factor: number;
+    fire_probability?: number;
     center?: [number, number];
     containment?: number;
     areaHa?: number;
@@ -37,7 +42,21 @@ interface ZoneFeature {
   };
 }
 
-const ENRICHED_SAMPLE_GEOJSON: { type: "FeatureCollection"; features: ZoneFeature[] } = {
+export interface ForecastMetaState {
+  status: 'live' | 'stale' | 'unavailable' | 'fallback';
+  generated_at?: string;
+  age_seconds?: number;
+  stale_after_seconds?: number;
+  message?: string;
+}
+
+interface ForecastCollection {
+  type: "FeatureCollection";
+  features: ZoneFeature[];
+  meta?: ForecastMetaState;
+}
+
+const ENRICHED_SAMPLE_GEOJSON: ForecastCollection = {
   type: "FeatureCollection",
   features: [
     {
@@ -46,6 +65,7 @@ const ENRICHED_SAMPLE_GEOJSON: { type: "FeatureCollection"; features: ZoneFeatur
         id: "VIC-ALP-01",
         name: "Alpine National Park East Sector",
         risk_factor: 1,
+        fire_probability: 0.91,
         center: [-37.42, 147.53],
         containment: 15,
         areaHa: 4850
@@ -61,6 +81,7 @@ const ENRICHED_SAMPLE_GEOJSON: { type: "FeatureCollection"; features: ZoneFeatur
         id: "VIC-GRM-02",
         name: "Grampians (Gariwerd) West Sector",
         risk_factor: 2,
+        fire_probability: 0.76,
         center: [-37.14, 142.47],
         containment: 42,
         areaHa: 2100
@@ -76,6 +97,7 @@ const ENRICHED_SAMPLE_GEOJSON: { type: "FeatureCollection"; features: ZoneFeatur
         id: "VIC-YRA-03",
         name: "Yarra Ranges Eastern Flank",
         risk_factor: 3,
+        fire_probability: 0.48,
         center: [-37.74, 145.39],
         containment: 78,
         areaHa: 650
@@ -91,6 +113,7 @@ const ENRICHED_SAMPLE_GEOJSON: { type: "FeatureCollection"; features: ZoneFeatur
         id: "VIC-OTW-04",
         name: "Otway Coastal Ridge Sector",
         risk_factor: 4,
+        fire_probability: 0.21,
         center: [-38.09, 143.84],
         containment: 96,
         areaHa: 180
@@ -151,10 +174,15 @@ export default function MapPage() {
     shelters: true
   });
   const [forecastStep, setForecastStep] = useState<number>(0);
-  const [isWsConnected, setIsWsConnected] = useState<boolean>(true);
+  const [isWsConnected, setIsWsConnected] = useState<boolean>(false);
   const [isSitrepOpen, setIsSitrepOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [geoData, setGeoData] = useState<any>(ENRICHED_SAMPLE_GEOJSON);
+  const [geoData, setGeoData] = useState<ForecastCollection>({
+    type: 'FeatureCollection',
+    features: [],
+  });
+  const [forecastMeta, setForecastMeta] = useState<ForecastMetaState | null>(null);
+  const [statusDismissed, setStatusDismissed] = useState<boolean>(false);
 
   // Centre map from search bar
   const centerMap = useCallback((lat: number, lon: number) => {
@@ -190,7 +218,6 @@ export default function MapPage() {
   const handleToggleRisk = useCallback((level: number) => {
     setSelectedRisks(prev => {
       if (prev.includes(level)) {
-        // Don't allow deselecting all
         if (prev.length === 1) return prev;
         return prev.filter(r => r !== level);
       } else {
@@ -235,24 +262,42 @@ export default function MapPage() {
     }
   };
 
-  // Focus a specific zone
-  const handleFocusZone = useCallback((zone: any) => {
+  // Focus a specific zone using normalised center or computed Leaflet bounds
+  const handleFocusZone = useCallback((zone: ZoneFeature | null) => {
     if (!mapRef.current || !zone) return;
     const center = zone.properties?.center;
     if (center && Array.isArray(center) && center.length === 2) {
       mapRef.current.flyTo([center[0], center[1]], 10, { duration: 1.0 });
+      return;
+    }
+
+    const tempLayer = L.geoJSON(zone as any);
+    const bounds = tempLayer.getBounds();
+    if (bounds.isValid()) {
+      mapRef.current.flyToBounds(bounds, { maxZoom: 11, duration: 1.0 });
     }
   }, []);
 
+  // Explicitly load sample demonstration zones when no live forecast exists yet
+  const handleLoadDemoZones = useCallback(() => {
+    const demoData = normaliseForecastCollection(ENRICHED_SAMPLE_GEOJSON) as ForecastCollection;
+    setGeoData(demoData);
+    setForecastMeta({
+      status: 'fallback',
+      message: 'Showing offline demonstration zones (not live telemetry).',
+    });
+    setStatusDismissed(false);
+  }, []);
+
   // Render GeoJSON risk polygons
-  const renderGeoJSON = useCallback((data: any, filterRisks: number[], stepMultiplier: number = 0) => {
+  const renderGeoJSON = useCallback((data: ForecastCollection, filterRisks: number[], stepMultiplier: number = 0) => {
     if (!mapRef.current) return;
 
     if (geoJsonLayerRef.current) {
       geoJsonLayerRef.current.remove();
     }
 
-    geoJsonLayerRef.current = L.geoJSON(data, {
+    geoJsonLayerRef.current = L.geoJSON(data as any, {
       filter: (feature: any) => {
         const risk = feature.properties?.risk_factor;
         return filterRisks.includes(risk);
@@ -260,7 +305,6 @@ export default function MapPage() {
       style: (feature: any) => {
         const baseRisk = feature.properties?.risk_factor || 3;
         const color = getRiskColor(baseRisk);
-        // Dynamic opacity adjustment based on forecast timeline
         const fillOpacity = Math.min(0.7, 0.4 + (stepMultiplier * 0.02));
         return {
           color: color,
@@ -275,10 +319,11 @@ export default function MapPage() {
           setSelectedZone(feature);
           if (feature.properties?.center) {
             mapRef.current?.panTo(feature.properties.center);
+          } else if (layer.getBounds) {
+            mapRef.current?.panTo(layer.getBounds().getCenter());
           }
         });
 
-        // Hover effect
         layer.on('mouseover', function (this: any) {
           this.setStyle({ weight: 4, fillOpacity: 0.65 });
         });
@@ -305,7 +350,6 @@ export default function MapPage() {
     const hotspotsGroup = L.layerGroup();
     hotspotsLayerGroupRef.current = hotspotsGroup;
 
-    // Add active flame hotspot markers in Alpine & Grampians
     const flameIconHtml = `
       <div class="fire-pulse-icon">
         <div class="fire-pulse-ring"></div>
@@ -388,7 +432,6 @@ export default function MapPage() {
         .addTo(sheltersGroup);
     });
 
-    // Roadblocks
     const roadClosures = [
       { coords: [-37.02, 147.13], name: 'Great Alpine Road (Harrietville to Mt Hotham)', reason: 'CLOSED due to active fire and zero visibility' },
       { coords: [-37.22, 142.35], name: 'Grampians Tourist Road', reason: 'CLOSED - CFA emergency vehicles only' }
@@ -410,50 +453,81 @@ export default function MapPage() {
 
     sheltersGroup.addTo(map);
 
-    // Load initial forecast data
+    let isMounted = true;
+
+    // Load initial forecast data via shared forecastApi client
     const loadGeoJSON = async () => {
       try {
-        const response = await fetch('/api/bushfire-forecast');
-        if (!response.ok) throw new Error(`HTTP error ${response.status}`);
-        const data = await response.json();
-        setGeoData(data);
-        renderGeoJSON(data, [1, 2, 3, 4, 5], 0);
-      } catch (error) {
-        console.warn('Backend API offline, rendering enhanced Victoria risk map:', error);
-        setGeoData(ENRICHED_SAMPLE_GEOJSON);
-        renderGeoJSON(ENRICHED_SAMPLE_GEOJSON, [1, 2, 3, 4, 5], 0);
+        const rawData = await forecastApi.getCurrent();
+        if (!isMounted) return;
+
+        const normalised = normaliseForecastCollection(rawData) as ForecastCollection;
+        setGeoData(normalised);
+
+        // Preserve additive back-compat guarantee from fire-risk-map-graceful-degradation.md:
+        // missing meta with present features is treated as live; empty features defaults to unavailable.
+        const resolvedMeta: ForecastMetaState = normalised.meta
+          ? normalised.meta
+          : normalised.features.length > 0
+            ? { status: 'live', stale_after_seconds: 900 }
+            : { status: 'unavailable', message: 'No forecast is available yet.' };
+
+        setForecastMeta(resolvedMeta);
+        setStatusDismissed(false);
+      } catch (error: any) {
+        if (!isMounted) return;
+        console.warn('Backend forecast API unavailable, rendering sample Victoria risk map:', error);
+        const fallbackData = normaliseForecastCollection(ENRICHED_SAMPLE_GEOJSON) as ForecastCollection;
+        setGeoData(fallbackData);
+        setForecastMeta({
+          status: 'fallback',
+          message:
+            error?.status === 503
+              ? 'Forecast data temporarily unavailable (503) — showing offline demonstration zones.'
+              : 'Backend API unreachable — showing offline demonstration zones.',
+        });
+        setStatusDismissed(false);
       }
     };
 
     loadGeoJSON();
 
-    // WebSocket set up for live updates
-    const ws = new ReconnectingWebSocket('/api/ws');
+    // WebSocket set up for live updates using absolute ws:// or wss:// URL
+    const ws = new ReconnectingWebSocket(getForecastWebSocketUrl());
 
     ws.onopen = () => {
-      setIsWsConnected(true);
+      if (isMounted) setIsWsConnected(true);
     };
 
     ws.onmessage = (event) => {
       try {
-        const data = JSON.parse(event.data);
-        setGeoData(data);
-        renderGeoJSON(data, selectedRisks, forecastStep);
+        const raw = JSON.parse(event.data);
+        const normalised = normaliseForecastCollection(raw) as ForecastCollection;
+        if (!isMounted) return;
+        setGeoData(normalised);
+        setForecastMeta(
+          normalised.meta || {
+            status: 'live',
+            age_seconds: 0,
+          }
+        );
+        setStatusDismissed(false);
       } catch (error) {
-        console.error('WebSocket data error:', error);
+        console.error('WebSocket forecast payload error:', error);
       }
     };
 
     ws.onerror = (err) => {
       console.warn('WebSocket reconnecting:', err);
-      setIsWsConnected(false);
+      if (isMounted) setIsWsConnected(false);
     };
 
     ws.onclose = () => {
-      setIsWsConnected(false);
+      if (isMounted) setIsWsConnected(false);
     };
 
     return () => {
+      isMounted = false;
       ws.close();
       map.remove();
     };
@@ -466,8 +540,19 @@ export default function MapPage() {
     }
   }, [selectedRisks, forecastStep, geoData, renderGeoJSON]);
 
-  // Primary extreme zone helper for alert banner
-  const primaryExtremeZone = ENRICHED_SAMPLE_GEOJSON.features.find(f => f.properties.risk_factor === 1);
+  // Compute active extreme zones dynamically from current forecast data
+  const extremeZones = useMemo(
+    () => (geoData?.features || []).filter((f) => f.properties?.risk_factor === 1),
+    [geoData]
+  );
+  const primaryExtremeZone = extremeZones[0] || null;
+
+  const showStatusNotice =
+    !statusDismissed &&
+    forecastMeta &&
+    (forecastMeta.status === 'stale' ||
+      forecastMeta.status === 'unavailable' ||
+      forecastMeta.status === 'fallback');
 
   return (
     <Layout title="Fire Map" showTopbar={false}>
@@ -475,16 +560,16 @@ export default function MapPage() {
 
         {/* 1. Search Bar */}
         <SearchLocation
-          onSelect={(location) => {
+          onSelect={(location: any) => {
             if (location?.lat && location?.lon) {
               centerMap(location.lat, location.lon);
             }
           }}
         />
 
-        {/* 2. Critical Alert Banner */}
+        {/* 2. Critical Alert Banner (driven by real forecast features) */}
         <CriticalAlertBanner
-          extremeZonesCount={1}
+          extremeZonesCount={extremeZones.length}
           onFocusCritical={() => {
             if (primaryExtremeZone) {
               setSelectedZone(primaryExtremeZone);
@@ -492,6 +577,44 @@ export default function MapPage() {
             }
           }}
         />
+
+        {/* 2b. Graceful Degradation / Empty / Offline Fallback Status Banner */}
+        {showStatusNotice && (
+          <div
+            className={`forecast-status-banner status-${forecastMeta.status} ${
+              extremeZones.length > 0 ? 'below-critical' : ''
+            }`}
+            role="status"
+          >
+            <div className="forecast-status-text">
+              <strong>
+                {forecastMeta.status === 'stale' && 'Stale Forecast: '}
+                {forecastMeta.status === 'unavailable' && 'No Live Forecast: '}
+                {forecastMeta.status === 'fallback' && 'Demo Fallback Mode: '}
+              </strong>
+              <span>{forecastMeta.message}</span>
+            </div>
+            <div className="forecast-status-actions">
+              {forecastMeta.status === 'unavailable' && (
+                <button
+                  type="button"
+                  className="forecast-demo-btn"
+                  onClick={handleLoadDemoZones}
+                >
+                  Load Demo Zones
+                </button>
+              )}
+              <button
+                type="button"
+                className="forecast-dismiss-btn"
+                onClick={() => setStatusDismissed(true)}
+                aria-label="Dismiss forecast status notice"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 3. Floating Map Controls (Top Right) */}
         <MapControls
@@ -506,12 +629,14 @@ export default function MapPage() {
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
           isConnected={isWsConnected}
+          forecastStatus={forecastMeta?.status}
         />
 
         {/* 4. Interactive Incident Detail Drawer */}
         {selectedZone && (
           <IncidentDrawer
             zone={selectedZone}
+            forecastMeta={forecastMeta}
             onClose={() => setSelectedZone(null)}
             onFocusZone={handleFocusZone}
           />
@@ -546,6 +671,7 @@ export default function MapPage() {
             visibility: '3 km'
           }}
           zonesData={geoData}
+          forecastMeta={forecastMeta}
         />
 
       </div>

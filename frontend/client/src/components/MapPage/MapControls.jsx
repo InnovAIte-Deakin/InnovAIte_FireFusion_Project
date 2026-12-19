@@ -24,20 +24,49 @@ export default function MapControls({
   onOpenSitrep,
   isFullscreen,
   onToggleFullscreen,
-  isConnected = true
+  isConnected = false,
+  forecastStatus = 'live'
 }) {
   const [showLayerMenu, setShowLayerMenu] = useState(false);
   const [showBasemapMenu, setShowBasemapMenu] = useState(false);
+
+  const badgeVariant = !isConnected && forecastStatus === 'fallback'
+    ? 'offline'
+    : forecastStatus === 'stale' || forecastStatus === 'fallback'
+      ? 'stale'
+      : forecastStatus === 'unavailable'
+        ? 'unavailable'
+        : isConnected
+          ? 'live'
+          : 'offline';
+
+  const badgeLabel =
+    forecastStatus === 'fallback'
+      ? 'DEMO MODE'
+      : forecastStatus === 'stale'
+        ? 'STALE DATA'
+        : forecastStatus === 'unavailable'
+          ? (isConnected ? 'NO FORECAST' : 'OFFLINE')
+          : isConnected
+            ? 'LIVE SYNC'
+            : 'REST SYNC';
 
   return (
     <div className="map-controls-container">
       {/* Top Single Horizontal Row */}
       <div className="map-controls-top-row">
-        {/* Real-time Connection Indicator */}
-        <div className={`map-live-badge ${isConnected ? 'live' : 'offline'}`} title={isConnected ? 'Live WebSocket active' : 'Offline / Reconnecting'}>
+        {/* Real-time Connection & Freshness Indicator */}
+        <div
+          className={`map-live-badge ${badgeVariant}`}
+          title={
+            isConnected
+              ? `WebSocket connected (forecast status: ${forecastStatus})`
+              : `WebSocket disconnected (forecast status: ${forecastStatus})`
+          }
+        >
           <span className="live-dot" />
           <Radio size={12} className="live-icon" />
-          <span className="live-text">{isConnected ? 'LIVE SYNC' : 'OFFLINE'}</span>
+          <span className="live-text">{badgeLabel}</span>
         </div>
 
         {/* Action Buttons Group */}

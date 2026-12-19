@@ -1,7 +1,56 @@
 import React from 'react';
-import { X, Printer, Download, AlertTriangle, ShieldCheck, Wind, Thermometer, Droplets, Eye } from 'lucide-react';
+import { X, Printer, Wind, Thermometer, Droplets, Eye } from 'lucide-react';
 
-export default function SituationReportModal({ isOpen, onClose, weatherData, zonesData }) {
+const SITREP_RISK_META = {
+  1: {
+    pillClass: 'extreme',
+    label: 'Level 1: Extreme',
+    defaultAreaHa: 4850,
+    defaultContainment: 15,
+    action: 'EVACUATE IMMEDIATELY',
+    urgent: true,
+  },
+  2: {
+    pillClass: 'high',
+    label: 'Level 2: High',
+    defaultAreaHa: 2100,
+    defaultContainment: 42,
+    action: 'Watch and Act - Prepare to leave',
+    urgent: false,
+  },
+  3: {
+    pillClass: 'medium',
+    label: 'Level 3: Medium',
+    defaultAreaHa: 650,
+    defaultContainment: 78,
+    action: 'Stay Informed & Monitor',
+    urgent: false,
+  },
+  4: {
+    pillClass: 'low',
+    label: 'Level 4: Low',
+    defaultAreaHa: 180,
+    defaultContainment: 96,
+    action: 'Under Control / Patrol',
+    urgent: false,
+  },
+  5: {
+    pillClass: 'very-low',
+    label: 'Level 5: Very Low',
+    defaultAreaHa: 0,
+    defaultContainment: 100,
+    action: 'Standard Seasonal Vigilance',
+    urgent: false,
+  },
+};
+
+export default function SituationReportModal({
+  isOpen,
+  onClose,
+  weatherData,
+  zonesData,
+  forecastMeta,
+}) {
   if (!isOpen) return null;
 
   const nowStr = new Date().toLocaleString('en-AU', {
@@ -14,6 +63,12 @@ export default function SituationReportModal({ isOpen, onClose, weatherData, zon
     window.print();
   };
 
+  const features = Array.isArray(zonesData?.features)
+    ? [...zonesData.features].sort(
+        (a, b) => (a?.properties?.risk_factor || 5) - (b?.properties?.risk_factor || 5)
+      )
+    : [];
+
   return (
     <div className="sitrep-modal-backdrop" onClick={onClose}>
       <div className="sitrep-modal-content" onClick={(e) => e.stopPropagation()}>
@@ -23,7 +78,7 @@ export default function SituationReportModal({ isOpen, onClose, weatherData, zon
             <h2 className="sitrep-title">Emergency Situation Report (SITREP)</h2>
             <p className="sitrep-subtitle">State Emergency Service & CFA Operational Briefing</p>
           </div>
-          
+
           <div className="sitrep-header-actions">
             <button className="sitrep-action-btn primary" onClick={handlePrint} title="Print or Save as PDF">
               <Printer size={16} />
@@ -45,6 +100,9 @@ export default function SituationReportModal({ isOpen, onClose, weatherData, zon
             <div className="doc-timestamp">
               <small>TIMESTAMP (AEST):</small>
               <strong>{nowStr}</strong>
+              {forecastMeta?.status && (
+                <small>SOURCE STATUS: {forecastMeta.status.toUpperCase()}</small>
+              )}
             </div>
           </div>
 
@@ -77,7 +135,7 @@ export default function SituationReportModal({ isOpen, onClose, weatherData, zon
             </div>
           </section>
 
-          {/* Incident Table */}
+          {/* Incident Table driven dynamically by forecast GeoJSON */}
           <section className="doc-section">
             <h4 className="doc-section-title">2. ACTIVE INCIDENT SECTORS & PERIMETERS</h4>
             <table className="doc-table">
@@ -85,40 +143,54 @@ export default function SituationReportModal({ isOpen, onClose, weatherData, zon
                 <tr>
                   <th>Sector / Area</th>
                   <th>Risk Rating</th>
+                  <th>Fire Prob.</th>
                   <th>Est. Area</th>
                   <th>Containment</th>
                   <th>Public Action</th>
                 </tr>
               </thead>
               <tbody>
-                <tr>
-                  <td><strong>Alpine National Park East</strong></td>
-                  <td><span className="doc-pill extreme">Level 1: Extreme</span></td>
-                  <td>4,850 ha</td>
-                  <td>15%</td>
-                  <td><strong className="text-red">EVACUATE IMMEDIATELY</strong></td>
-                </tr>
-                <tr>
-                  <td><strong>Grampians (Gariwerd) West</strong></td>
-                  <td><span className="doc-pill high">Level 2: High</span></td>
-                  <td>2,100 ha</td>
-                  <td>42%</td>
-                  <td>Watch and Act - Prepare to leave</td>
-                </tr>
-                <tr>
-                  <td><strong>Yarra Ranges Eastern Flank</strong></td>
-                  <td><span className="doc-pill medium">Level 3: Medium</span></td>
-                  <td>650 ha</td>
-                  <td>78%</td>
-                  <td>Stay Informed & Monitor</td>
-                </tr>
-                <tr>
-                  <td><strong>Otway Coastal Ridge</strong></td>
-                  <td><span className="doc-pill low">Level 4: Low</span></td>
-                  <td>180 ha</td>
-                  <td>96%</td>
-                  <td>Under Control / Patrol</td>
-                </tr>
+                {features.length === 0 ? (
+                  <tr>
+                    <td colSpan={6}>
+                      {forecastMeta?.message || 'No active forecast risk zones reported by the prediction service.'}
+                    </td>
+                  </tr>
+                ) : (
+                  features.map((feature, idx) => {
+                    const props = feature?.properties || {};
+                    const risk = props.risk_factor || 3;
+                    const meta = SITREP_RISK_META[risk] || SITREP_RISK_META[3];
+                    const sectorName = props.name || `Victorian Forecast Sector #${idx + 1}`;
+                    const probStr =
+                      typeof props.fire_probability === 'number'
+                        ? `${Math.round(props.fire_probability * 100)}%`
+                        : '—';
+                    const areaVal = props.areaHa ?? meta.defaultAreaHa;
+                    const containmentVal = props.containment ?? meta.defaultContainment;
+
+                    return (
+                      <tr key={props.id || idx}>
+                        <td><strong>{sectorName}</strong></td>
+                        <td>
+                          <span className={`doc-pill ${meta.pillClass}`}>
+                            {meta.label}
+                          </span>
+                        </td>
+                        <td>{probStr}</td>
+                        <td>{areaVal.toLocaleString()} ha</td>
+                        <td>{containmentVal}%</td>
+                        <td>
+                          {meta.urgent ? (
+                            <strong className="text-red">{meta.action}</strong>
+                          ) : (
+                            meta.action
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </section>
