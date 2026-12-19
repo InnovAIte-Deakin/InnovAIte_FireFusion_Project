@@ -10,15 +10,15 @@ from ...config.config import environment
 # This reads from the older fire_events_full PostgreSQL view and is kept
 # available while the newer Data Engineering schema is introduced.
 RECENT_DATA_SQL_QUERY = """
-    SELECT * FROM fire_events_full
+    SELECT *
+    FROM fire_events_full
     WHERE event_date >= CURRENT_DATE - make_interval(days => %s)
     ORDER BY event_date DESC
 """
 
 
 # Query used to retrieve fire incidents from the newer Data Engineering schema.
-# Fire_Incident_Record is joined with Location_Registry and Time_Registry so
-# Backend receives the fire data together with its location and time information.
+# Fire_Incident_Record is joined with Location_Registry and Time_Registry.
 RECENT_FIRE_INCIDENTS_V2_SQL = """
     SELECT
         fir.incident_id,
@@ -45,12 +45,12 @@ RECENT_FIRE_INCIDENTS_V2_SQL = """
         tr.datetime_record,
         tr.season
 
-    FROM Fire_Incident_Record fir
+    FROM fire_incident_record fir
 
-    JOIN Location_Registry lr
+    JOIN location_registry lr
         ON fir.location_id = lr.location_id
 
-    JOIN Time_Registry tr
+    JOIN time_registry tr
         ON fir.time_id = tr.time_id
 
     WHERE tr.datetime_record >= NOW() - make_interval(days => %s)
@@ -59,64 +59,59 @@ RECENT_FIRE_INCIDENTS_V2_SQL = """
 """
 
 
-# Data Engineering has confirmed that the current seven AI Modelling
-# input fields exist directly on public.weather_observation.
+# Retrieve the weather observations and corresponding fire-state labels
+# required to construct the ConvLSTM input.
 #
-# weather_observation is joined with:
+# Each record contains:
+#   - Seven ERA5 weather features.
+#   - One exact-time fire-state label.
+#   - Canonical grid coordinates and indices.
+#   - The observation timestamp.
 #
-#   location_registry
-#       -> grid_latitude / grid_longitude
-#       -> grid_row / grid_col
-#
-#   time_registry
-#       -> datetime_record
-#
-# The query represents the intended live DE -> Backend source shape.
-# Current DE rows may still return no usable data because the ERA5
-# fields, time_id, and grid indices are not yet fully populated.
+# A missing fire_occurrence record produces NULL for is_burning.
+# NULL must remain unknown and must not be treated as a confirmed
+# non-burning observation.
 FIRE_RISK_SOURCE_SQL = """
     SELECT
         wo.location_id,
         wo.time_id,
 
-        -- Chronological timestamp required when constructing the
-        -- 30-step AI Modelling observation sequence.
         tr.datetime_record,
 
-        -- Canonical Data Engineering grid/location information.
         lr.grid_latitude,
         lr.grid_longitude,
         lr.grid_row,
         lr.grid_col,
         lr.region_name,
 
-        -- Current seven ERA5 features required by AI Modelling.
         wo.era5land_temperature_2m_c,
         wo.era5_dewpoint_temperature_2m_c,
         wo.era5_total_precipitation,
         wo.era5_u_component_of_wind_10m,
         wo.era5_v_component_of_wind_10m,
         wo.era5land_surface_solar_radiation_downwards,
-        wo.era5land_skin_temperature_c
+        wo.era5land_skin_temperature_c,
+
+        fo.is_burning
 
     FROM weather_observation wo
 
-    -- Data Engineering confirmed location_id as the relationship
-    -- between weather observations and the canonical grid location.
     JOIN location_registry lr
         ON wo.location_id = lr.location_id
 
-    -- Data Engineering confirmed time_id as the relationship used
-    -- to obtain the timestamp for each observation.
     JOIN time_registry tr
         ON wo.time_id = tr.time_id
 
-    -- Retrieve a recent time window while allowing enough history
-    -- for Backend to construct the required 30-step AI input.
+    LEFT JOIN LATERAL (
+        SELECT
+            MAX(occurrence.fire_occurred) AS is_burning
+        FROM fire_occurrence occurrence
+        WHERE occurrence.location_id = wo.location_id
+          AND occurrence.event_time = tr.datetime_record
+    ) fo ON TRUE
+
     WHERE tr.datetime_record >= NOW() - make_interval(hours => %s)
 
-    -- Keep observations grouped by grid cell and ordered
-    -- chronologically before they reach AIRequestBuilder.
     ORDER BY
         wo.location_id,
         tr.datetime_record ASC
@@ -126,12 +121,8 @@ FIRE_RISK_SOURCE_SQL = """
 class AggregatorRepository:
 
     def __init__(self):
-        # Database connection URL supplied through the Aggregator API
+        # Database connection URL supplied through Aggregator API
         # environment configuration.
-        #
-        # For the shared Data Engineering Supabase database this should
-        # use the scoped aggregator_readonly PostgreSQL role rather than
-        # a service-role credential.
         self.db_url = environment.relational_db_url
 
     async def get_recent_events(
@@ -139,92 +130,58 @@ class AggregatorRepository:
         days: int = 14
     ) -> list[FireEvent]:
 
-        # Get events from the last N days using the existing
-        # fire_events_full database view.
         async with await AsyncConnection.connect(
             self.db_url
         ) as connection:
 
             async with connection.cursor() as cursor:
 
-                # Execute the existing query and pass the requested
-                # number of days as a SQL parameter.
                 await cursor.execute(
                     RECENT_DATA_SQL_QUERY,
                     (days,)
                 )
 
-                # Return an empty list if the query does not return
-                # any column information.
                 if cursor.description is None:
                     return []
 
-                # Extract the returned column names so they can be
-                # matched with the values from each database row.
                 columns = [
                     description[0]
                     for description in cursor.description
                 ]
 
-                # Retrieve each SELECT row as a tuple.
                 rows: list[tuple] = await cursor.fetchall()
 
-                # Convert each returned row into the existing
-                # FireEvent model.
-                events = []
-
-                for row in rows:
-
-                    # Match each column name with its corresponding
-                    # row value.
-                    row_dict = dict(zip(columns, row))
-
-                    # Validate and convert the database row into
-                    # FireEvent.
-                    events.append(
-                        FireEvent(**row_dict)
-                    )
-
-                return events
+                return [
+                    FireEvent(**dict(zip(columns, row)))
+                    for row in rows
+                ]
 
     async def get_recent_fire_incidents_v2(
         self,
         days: int = 14
     ) -> list[FireIncidentV2]:
 
-        # Retrieve fire incidents using the newer Data Engineering
-        # schema while keeping the existing get_recent_events()
-        # pathway available.
         async with await AsyncConnection.connect(
             self.db_url
         ) as connection:
 
             async with connection.cursor() as cursor:
 
-                # Query Fire_Incident_Record and join the related
-                # location and time registry information.
                 await cursor.execute(
                     RECENT_FIRE_INCIDENTS_V2_SQL,
                     (days,)
                 )
 
-                # Return an empty list if no column information
-                # is available.
                 if cursor.description is None:
                     return []
 
-                # Extract the joined query column names for
-                # model conversion.
                 columns = [
                     description[0]
                     for description in cursor.description
                 ]
 
-                # Retrieve all matching database rows.
                 rows: list[tuple] = await cursor.fetchall()
 
-                # Convert each joined row into the
-                # FireIncidentV2 model.
                 return [
                     FireIncidentV2(
                         **dict(zip(columns, row))
@@ -237,22 +194,24 @@ class AggregatorRepository:
         hours: int = 720
     ) -> list[FireRiskSourceRecord]:
         """
-        Retrieve the Data Engineering records required to construct
-        the AI Modelling bushfire forecast request.
+        Retrieve Data Engineering weather observations and fire-state
+        labels required to construct the AI Modelling forecast request.
 
-        The intended source is:
+        Source relationships:
 
             weather_observation
                 -> location_registry
                 -> time_registry
+                -> fire_occurrence
 
-        The seven ERA5 feature columns are now confirmed by Data
-        Engineering, so no substitution from the older general weather
-        fields is performed here.
+        The seven ERA5 features are read directly from
+        weather_observation.
 
-        The source data may currently be incomplete because DE has
-        confirmed that the ERA5 values, time_id values, and grid indices
-        are not yet fully populated.
+        Fire-state labels are matched using location_id and the exact
+        observation timestamp.
+
+        Missing fire-state labels remain None. They must not be
+        interpreted as confirmed non-burning observations.
         """
 
         async with await AsyncConnection.connect(
@@ -269,8 +228,6 @@ class AggregatorRepository:
                 if cursor.description is None:
                     return []
 
-                # Use the returned SQL column names when converting each
-                # row into the FireRiskSourceRecord model.
                 columns = [
                     description[0]
                     for description in cursor.description

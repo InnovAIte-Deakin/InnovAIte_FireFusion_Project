@@ -31,8 +31,8 @@ services:
     profiles: ["default"]
     image: firefusion/model-api
     build:
-      context: .
-      dockerfile: model-api/Dockerfile
+      context: ..
+      dockerfile: backend/model-api/Dockerfile
     ports:
       - "8081:8080"
     depends_on:
@@ -88,6 +88,7 @@ services:
       - ./utilities/v2/aggregator-init.sql:/docker-entrypoint-initdb.d/05-schema.sql
       - ./utilities/v2/seed-aggregator.sql:/docker-entrypoint-initdb.d/06-seed.sql
       - ./utilities/firefusion/forecast-history-init.sql:/docker-entrypoint-initdb.d/07-schema.sql
+      - ./utilities/supabase-local-schema.sql:/docker-entrypoint-initdb.d/08-data-engineering-schema.sql
     ports:
       - "5432:5432"
 

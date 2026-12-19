@@ -1,6 +1,6 @@
 fastapi
 uvicorn[standard]
-scikit-learn
+scikit-learn==1.8.0
 joblib
 numpy
 aio_pika
@@ -16,3 +16,5 @@ opentelemetry-instrumentation-fastapi
 opentelemetry-instrumentation-logging
 opentelemetry-instrumentation-psycopg
 opentelemetry-instrumentation-redis
+
+# ConvLSTM inference runtime

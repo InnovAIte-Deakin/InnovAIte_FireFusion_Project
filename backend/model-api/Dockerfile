@@ -2,13 +2,33 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-COPY model-api/requirements.txt .
+# Install existing Model API dependencies.
+COPY backend/model-api/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+# Install CPU-only PyTorch for ConvLSTM inference.
+RUN pip install --no-cache-dir \
+    --index-url https://download.pytorch.org/whl/cpu \
+    "torch>=2.2.0"
 
 RUN useradd --create-home --shell /usr/sbin/nologin appuser
 
-COPY model-api/ .
-COPY shared/ ./shared/
+# Existing Model API and shared backend code.
+COPY backend/model-api/ .
+COPY backend/shared/ ./shared/
+
+# Actual ConvLSTM architecture and its Python package.
+COPY ai-modelling/src/ ./src/
+
+# Trained checkpoint and matching scaler.
+COPY ai-modelling/src/models/bushfire/checkpoints/convlstm_forecaster.pth ./models/bushfire/
+COPY ai-modelling/src/models/bushfire/checkpoints/convlstm_scaler.pkl ./models/bushfire/
+COPY ai-modelling/src/models/bushfire/checkpoints/convlstm_grid_axes.npz ./models/bushfire/
+
+ENV PYTHONPATH="/app"
+ENV CONVLSTM_MODEL_PATH="/app/models/bushfire/convlstm_forecaster.pth"
+ENV CONVLSTM_SCALER_PATH="/app/models/bushfire/convlstm_scaler.pkl"
+ENV CONVLSTM_GRID_AXES_PATH="/app/models/bushfire/convlstm_grid_axes.npz"
 
 RUN chown -R appuser:appuser /app
 
