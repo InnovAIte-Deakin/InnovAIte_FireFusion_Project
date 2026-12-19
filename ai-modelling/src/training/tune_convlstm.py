@@ -87,6 +87,7 @@ class TrialConfig:
 def prepare_data():
     """Load, split, and scale the data once, shared across all trials."""
     grid_cache = "src/data/bushfire/data_grid_cache.npy"
+    # Delete this cache after any change to the weather data or FEATURES: it's loaded whenever it exists, so the change would be silently ignored
     if os.path.exists(grid_cache):
         data_grid = np.load(grid_cache)
     else:
@@ -96,6 +97,7 @@ def prepare_data():
     n_timesteps, h, w, n_features = data_grid.shape
     valid_mask = ~np.all(np.isnan(data_grid), axis=(0, -1))
 
+    # Delete LABEL_CACHE after any change to how labels are built: it's loaded whenever it exists, so the change would be silently ignored
     if os.path.exists(LABEL_CACHE):
         label_grid = np.load(LABEL_CACHE)
     else:
