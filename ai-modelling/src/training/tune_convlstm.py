@@ -81,6 +81,7 @@ class TrialConfig:
     hidden_size_1: int = 32
     hidden_size_2: int = 16
     dropout: float = 0.2
+    seed: int = 42                      # same for every trial, so score differences come from the settings
 
 
 def prepare_data():
@@ -260,6 +261,10 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
         dict: best_val_pr_auc, the epoch it was reached (best_epoch), and the
             F2 and threshold at that epoch (best_f2, best_threshold)
     """
+    # Seed before building the model and loaders: weight init and batch shuffling both draw from these generators
+    torch.manual_seed(cfg.seed)
+    np.random.seed(cfg.seed)
+
     train_ds = GriddedTimeSeriesDataset(data["train_input"], data["train_labels"], cfg.input_steps, HORIZON)
     val_ds = GriddedTimeSeriesDataset(data["val_input"], data["val_labels"], cfg.input_steps, HORIZON)
 
