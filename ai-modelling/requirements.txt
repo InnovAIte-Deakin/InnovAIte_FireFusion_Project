@@ -19,6 +19,7 @@ torch>=2.2.0
 transformers>=4.40.0
 joblib>=1.3.0
 optuna>=5.1.0
+wandb>=0.31.0
 peft>=0.22.0
 
 # API
