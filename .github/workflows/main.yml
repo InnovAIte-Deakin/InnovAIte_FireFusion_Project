@@ -188,7 +188,7 @@ jobs:
             image: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/aggregator-api
 
           - service: model-api
-            context: ./backend/model-api
+            context: ./backend
             dockerfile: ./backend/model-api/Dockerfile
             image: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/model-api
 

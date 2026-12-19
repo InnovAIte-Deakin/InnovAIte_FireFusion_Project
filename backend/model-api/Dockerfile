@@ -2,14 +2,13 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-COPY ./model-api/requirements.txt /app/requirements.txt
-
-RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY model-api/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
 RUN useradd --create-home --shell /usr/sbin/nologin appuser
 
-COPY ./model-api/app /app/app
-COPY ./shared /app/shared
+COPY model-api/ .
+COPY shared/ ./shared/
 
 RUN chown -R appuser:appuser /app
 

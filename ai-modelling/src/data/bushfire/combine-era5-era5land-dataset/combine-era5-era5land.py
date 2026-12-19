@@ -41,6 +41,18 @@ YEARS = range(2018, 2023)
 REQUIRED_COLUMNS = {"datetime", ".geo"}
 SHARED_METADATA = [".geo", "timestamp", "interval_start", "interval_end"]
 
+# Exact seven-channel weather contract used by the ConvLSTM trainer.
+CONVLSTM_WEATHER_FEATURES = [
+    "era5land_temperature_2m_c",
+    "era5_dewpoint_temperature_2m_c",
+    "era5_total_precipitation",
+    "era5_u_component_of_wind_10m",
+    "era5_v_component_of_wind_10m",
+    "era5land_surface_solar_radiation_downwards",
+    "era5land_skin_temperature_c",
+]
+
+
 def canonical_geometry(value: object) -> str:
     if pd.isna(value):
         raise ValueError("Missing value found in .geo column.")
@@ -303,6 +315,46 @@ def combine_year(
     return combined[first_columns + other_columns]
 
 
+def validate_convlstm_dataset(combined: pd.DataFrame, year: int) -> None:
+    """Validate merged data against the ConvLSTM weather input contract."""
+
+    required = ["geometry_id", "datetime"] + CONVLSTM_WEATHER_FEATURES
+    missing = [column for column in required if column not in combined.columns]
+    if missing:
+        raise ValueError(f"{year}: Missing ConvLSTM columns: {missing}")
+
+    dates = pd.to_datetime(combined["datetime"], errors="coerce")
+    if dates.isna().any():
+        raise ValueError(
+            f"{year}: {int(dates.isna().sum()):,} invalid or missing datetimes."
+        )
+
+    actual_years = sorted(dates.dt.year.unique().tolist())
+    if actual_years != [year]:
+        raise ValueError(
+            f"{year}: Expected only year {year}; found {actual_years}."
+        )
+
+    duplicates = int(
+        combined.duplicated(["geometry_id", "datetime"]).sum()
+    )
+    if duplicates:
+        raise ValueError(f"{year}: {duplicates:,} duplicate merge keys.")
+
+    print("  Validating seven ConvLSTM weather features:")
+    for column in CONVLSTM_WEATHER_FEATURES:
+        values = pd.to_numeric(combined[column], errors="coerce")
+        invalid = int(values.isna().sum())
+        if invalid:
+            raise ValueError(
+                f"{year}: {column} has {invalid:,} missing or non-numeric values."
+            )
+        print(f"    OK: {column}")
+
+    print(f"  Unique timestamps: {dates.nunique():,}")
+    print(f"  ConvLSTM schema validation: PASS")
+
+
 def process_year(
     year: int,
     era5_dir: Path,
@@ -318,6 +370,7 @@ def process_year(
     print(f"  ERA5-Land rows loaded: {len(era5_land):,}")
 
     combined = combine_year(era5, era5_land, year)
+    validate_convlstm_dataset(combined, year)
 
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = (
