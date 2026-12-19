@@ -91,21 +91,31 @@ For smoke tests, or anything that should not appear in the shared project, set `
 **macOS / Linux** (applies to this one command only):
 
 ```bash
-WANDB_MODE=disabled python -m src.training.tune_convlstm --variant bilstm --n-trials 1
+WANDB_MODE=disabled python -m src.training.tune_convlstm --variant bilstm --quick --n-trials 1
 ```
 
 **Windows (PowerShell)** (applies until the terminal is closed, or until removed with `Remove-Item Env:WANDB_MODE`):
 
 ```powershell
 $env:WANDB_MODE="disabled"
-python -m src.training.tune_convlstm --variant bilstm --n-trials 1
+python -m src.training.tune_convlstm --variant bilstm --quick --n-trials 1
 ```
+
+### Quick pipeline checks
+
+`--quick` runs each trial for 2 epochs instead of up to 40, to check that the pipeline works end to end. It is not for tuning:
+
+- Trials are too short to be pruned (pruning starts at epoch 25), and the scores mean nothing about which settings are best.
+- Runs are tagged `quick` in W&B, so they can be filtered out of the dashboard.
+- The best settings are not saved, so a quick run can't be mistaken for a real study's results.
+
+Each quick trial takes about 30 minutes on a laptop CPU.
 
 ## Where tracking fits in the plan
 
 | Plan step | What tracking provides |
 | --- | --- |
-| Smoke test all 4 variants (Sprint 1, local) | Run with `WANDB_MODE=disabled` (see [Local setup](#local-setup-optional)) so test runs don't mix with real results |
+| Smoke test all 4 variants (Sprint 1, local) | Run with `--quick` and `WANDB_MODE=disabled` (see [Local setup](#local-setup-optional)), so test runs are short and don't mix with real results |
 | Pick tuning data (area × years) | Each run records its data file and input features, so results stay tied to the data they came from |
 | L4 timing trials | `runtime_min` per run gives the hours-per-trial figure that decides whether to keep or trim the search space |
 | Loss comparison on M1 | The 3 runs are logged as their own group and compared on validation PR-AUC to pick the loss |

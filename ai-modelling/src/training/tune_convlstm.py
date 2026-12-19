@@ -8,6 +8,7 @@ MAX_EPOCHS per trial with a MIN_EPOCHS floor, TPE sampler and median pruner.
 Usage (from ai-modelling/, with the virtual environment from README.md active):
     python -m src.training.tune_convlstm --variant baseline --loss tversky
     python -m src.training.tune_convlstm --variant attention --loss focal --n-trials 13
+    python -m src.training.tune_convlstm --variant bilstm --quick --n-trials 1
 
 Variants: baseline, bilstm, biconvlstm, attention
 Losses: tversky, focal, bce (weighted BCE)
@@ -21,7 +22,7 @@ W&B tracking:
     uploaded. See "Local setup" in docs/tuning_workflow.md.
 
     Example (macOS/Linux):
-        WANDB_MODE=disabled python -m src.training.tune_convlstm --variant bilstm --n-trials 1
+        WANDB_MODE=disabled python -m src.training.tune_convlstm --variant bilstm --quick --n-trials 1
 """
 
 import argparse
