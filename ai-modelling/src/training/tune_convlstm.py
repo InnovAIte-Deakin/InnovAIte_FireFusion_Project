@@ -463,14 +463,16 @@ def main():
     best = study.best_trial.user_attrs
     print(f"Best trial F2: {best['best_f2']} at epoch {best['best_epoch']} (threshold {best['best_threshold']})")
 
-    # Don't save --quick results: they would silently overwrite the real study's file for this variant and loss
+    # Don't save --quick results: a 2-epoch study's best params look like a real study's, and could be picked for final training by mistake
     if args.quick:
         print("Quick run: best params not saved.")
         return
 
-    out_path = f"src/models/bushfire/checkpoints/optuna_best_params_{args.variant}_{args.loss}.json"
+    # Keep the study name in the file name: a fixed name would silently overwrite the previous study of this variant and loss
+    out_path = f"src/models/bushfire/checkpoints/optuna_best_params_{group}.json"
     with open(out_path, "w") as f:
         json.dump({
+            "study": group,
             "variant": args.variant,
             "loss": args.loss,
             "value": study.best_value,
