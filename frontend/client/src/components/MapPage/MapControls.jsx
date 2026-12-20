@@ -157,7 +157,7 @@ export default function MapControls({
                     onChange={() => onToggleLayer('hotspots')}
                   />
                   <Flame size={14} className="item-icon text-red" />
-                  <span>Thermal Hotspots</span>
+                  <span>Thermal Hotspots (Demo Overlay)</span>
                 </label>
 
                 <label className="dropdown-checkbox-item">
@@ -167,7 +167,7 @@ export default function MapControls({
                     onChange={() => onToggleLayer('wind')}
                   />
                   <Wind size={14} className="item-icon text-cyan" />
-                  <span>Wind Vectors (45 km/h)</span>
+                  <span>Wind Vectors (Demo Overlay)</span>
                 </label>
 
                 <label className="dropdown-checkbox-item">
@@ -177,7 +177,7 @@ export default function MapControls({
                     onChange={() => onToggleLayer('shelters')}
                   />
                   <ShieldAlert size={14} className="item-icon text-amber" />
-                  <span>Shelters & Closures</span>
+                  <span>Shelters & Closures (Demo Overlay)</span>
                 </label>
               </div>
             )}

@@ -61,8 +61,8 @@ const RISK_MAP = {
 };
 
 function formatUpdatedLabel(forecastMeta) {
-  if (!forecastMeta) return 'Live telemetry';
-  if (forecastMeta.status === 'fallback') return 'Demo fallback';
+  if (!forecastMeta) return 'Freshness unavailable';
+  if (forecastMeta.status === 'fallback') return 'Demo / Simulated';
   if (typeof forecastMeta.age_seconds === 'number') {
     if (forecastMeta.age_seconds < 60) return 'Updated just now';
     const mins = Math.floor(forecastMeta.age_seconds / 60);
@@ -71,7 +71,8 @@ function formatUpdatedLabel(forecastMeta) {
     return `Updated ${hrs}h ${mins % 60}m ago`;
   }
   if (forecastMeta.status === 'stale') return 'Stale forecast';
-  return 'Live telemetry';
+  if (forecastMeta.status === 'live') return 'Live forecast';
+  return 'Freshness unavailable';
 }
 
 export default function IncidentDrawer({ zone, forecastMeta, onClose, onFocusZone }) {
@@ -85,8 +86,14 @@ export default function IncidentDrawer({ zone, forecastMeta, onClose, onFocusZon
     ? `${Math.abs(zone.properties.center[0]).toFixed(3)}° S, ${Math.abs(zone.properties.center[1]).toFixed(3)}° E`
     : 'Victoria, Australia';
 
-  const areaHa = zone.properties?.areaHa ?? meta.areaHa;
-  const containment = zone.properties?.containment ?? meta.containment;
+  const hasAreaHa = typeof zone.properties?.areaHa === 'number';
+  const hasContainment = typeof zone.properties?.containment === 'number';
+  const areaHaText = hasAreaHa
+    ? `${zone.properties.areaHa.toLocaleString()} ha`
+    : 'Unavailable';
+  const containmentText = hasContainment
+    ? `${zone.properties.containment}%`
+    : 'Unavailable';
   const hasFireProbability = typeof zone.properties?.fire_probability === 'number';
   const fireProbabilityText = hasFireProbability
     ? `${Math.round(zone.properties.fire_probability * 100)}%`
@@ -149,34 +156,36 @@ export default function IncidentDrawer({ zone, forecastMeta, onClose, onFocusZon
           </div>
           <div className="metric-card">
             <span className="metric-label">Estimated Burn Area</span>
-            <strong className="metric-value">{areaHa.toLocaleString()} ha</strong>
+            <strong className="metric-value">{areaHaText}</strong>
           </div>
           <div className="metric-card">
             <span className="metric-label">Containment Line</span>
-            <strong className="metric-value">{containment}%</strong>
+            <strong className="metric-value">{containmentText}</strong>
           </div>
           <div className="metric-card">
             <span className="metric-label">Wind Gust Exposure</span>
-            <strong className="metric-value">45 km/h NW</strong>
+            <strong className="metric-value">Unavailable</strong>
           </div>
         </div>
 
-        {/* Containment progress */}
-        <div className="containment-bar-section">
-          <div className="containment-labels">
-            <span>Containment Progress</span>
-            <span>{containment}%</span>
+        {/* Containment progress (only rendered when supplied by Backend) */}
+        {hasContainment && (
+          <div className="containment-bar-section">
+            <div className="containment-labels">
+              <span>Containment Progress</span>
+              <span>{zone.properties.containment}%</span>
+            </div>
+            <div className="containment-track">
+              <div
+                className="containment-fill"
+                style={{
+                  width: `${zone.properties.containment}%`,
+                  backgroundColor: meta.color
+                }}
+              />
+            </div>
           </div>
-          <div className="containment-track">
-            <div
-              className="containment-fill"
-              style={{
-                width: `${containment}%`,
-                backgroundColor: meta.color
-              }}
-            />
-          </div>
-        </div>
+        )}
 
         {/* Action Checklist */}
         <div className="incident-checklist-section">

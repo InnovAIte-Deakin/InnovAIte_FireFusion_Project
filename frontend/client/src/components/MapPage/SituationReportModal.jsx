@@ -101,7 +101,12 @@ export default function SituationReportModal({
               <small>TIMESTAMP (AEST):</small>
               <strong>{nowStr}</strong>
               {forecastMeta?.status && (
-                <small>SOURCE STATUS: {forecastMeta.status.toUpperCase()}</small>
+                <small>
+                  SOURCE STATUS:{' '}
+                  {forecastMeta.status === 'fallback'
+                    ? 'DEMO / SIMULATED (NOT LIVE)'
+                    : forecastMeta.status.toUpperCase()}
+                </small>
               )}
             </div>
           </div>
@@ -112,25 +117,25 @@ export default function SituationReportModal({
           <section className="doc-section">
             <h4 className="doc-section-title">1. METEOROLOGICAL THREAT INDEX</h4>
             <div className="doc-grid-4">
-              <div className="doc-stat-box alert">
+              <div className="doc-stat-box">
                 <span className="stat-label"><Thermometer size={14} /> Ambient Temp</span>
-                <span className="stat-val">{weatherData?.temp || '42°C'}</span>
-                <small className="stat-tag">Heatwave Active</small>
+                <span className="stat-val">{weatherData?.temp || 'Unavailable'}</span>
+                <small className="stat-tag">{weatherData?.temp ? 'Live telemetry' : 'Not supplied by API'}</small>
               </div>
-              <div className="doc-stat-box warning">
+              <div className="doc-stat-box">
                 <span className="stat-label"><Wind size={14} /> Wind Speed</span>
-                <span className="stat-val">{weatherData?.wind || '45 km/h NW'}</span>
-                <small className="stat-tag">High Gust Exposure</small>
+                <span className="stat-val">{weatherData?.wind || 'Unavailable'}</span>
+                <small className="stat-tag">{weatherData?.wind ? 'Live telemetry' : 'Not supplied by API'}</small>
               </div>
-              <div className="doc-stat-box danger">
+              <div className="doc-stat-box">
                 <span className="stat-label"><Droplets size={14} /> Relative Humidity</span>
-                <span className="stat-val">{weatherData?.humidity || '18%'}</span>
-                <small className="stat-tag">Critical Fuel Dryness</small>
+                <span className="stat-val">{weatherData?.humidity || 'Unavailable'}</span>
+                <small className="stat-tag">{weatherData?.humidity ? 'Live telemetry' : 'Not supplied by API'}</small>
               </div>
               <div className="doc-stat-box">
                 <span className="stat-label"><Eye size={14} /> Visibility</span>
-                <span className="stat-val">{weatherData?.visibility || '3 km'}</span>
-                <small className="stat-tag">Smoke Hazard</small>
+                <span className="stat-val">{weatherData?.visibility || 'Unavailable'}</span>
+                <small className="stat-tag">{weatherData?.visibility ? 'Live telemetry' : 'Not supplied by API'}</small>
               </div>
             </div>
           </section>
@@ -165,9 +170,15 @@ export default function SituationReportModal({
                     const probStr =
                       typeof props.fire_probability === 'number'
                         ? `${Math.round(props.fire_probability * 100)}%`
-                        : '—';
-                    const areaVal = props.areaHa ?? meta.defaultAreaHa;
-                    const containmentVal = props.containment ?? meta.defaultContainment;
+                        : 'Unavailable';
+                    const areaStr =
+                      typeof props.areaHa === 'number'
+                        ? `${props.areaHa.toLocaleString()} ha`
+                        : 'Unavailable';
+                    const containmentStr =
+                      typeof props.containment === 'number'
+                        ? `${props.containment}%`
+                        : 'Unavailable';
 
                     return (
                       <tr key={props.id || idx}>
@@ -178,8 +189,8 @@ export default function SituationReportModal({
                           </span>
                         </td>
                         <td>{probStr}</td>
-                        <td>{areaVal.toLocaleString()} ha</td>
-                        <td>{containmentVal}%</td>
+                        <td>{areaStr}</td>
+                        <td>{containmentStr}</td>
                         <td>
                           {meta.urgent ? (
                             <strong className="text-red">{meta.action}</strong>
@@ -199,10 +210,8 @@ export default function SituationReportModal({
           <section className="doc-section">
             <h4 className="doc-section-title">3. EVACUATION CENTERS & INFRASTRUCTURE</h4>
             <ul className="doc-bullet-list">
-              <li><strong>Bairnsdale Community Relief Centre:</strong> OPEN - 65% Capacity. Medical support on site.</li>
-              <li><strong>Ballarat Regional Safe Haven:</strong> OPEN - Ready for Grampians evacuees.</li>
-              <li><strong>Road Closures:</strong> Great Alpine Road between Harrietville and Mount Hotham CLOSED to all civilian traffic.</li>
-              <li><strong>Total Fire Ban:</strong> In effect statewide for 24 hours. No open fires or machinery operations permitted.</li>
+              <li><strong>Evacuation Shelters:</strong> Live relief centre capacity feed is currently unavailable from the backend API.</li>
+              <li><strong>Road Closures:</strong> Live road-closure telemetry is currently unavailable; verify via VicEmergency before dispatch.</li>
             </ul>
           </section>
 

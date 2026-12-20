@@ -565,4 +565,124 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
     expect(rows[1]).toHaveTextContent("Level 1: Extreme");
     expect(rows[1]).toHaveTextContent("95%");
   });
+
+  it("suppresses CriticalAlertBanner when demo fallback data is displayed on 503 failure or Load Demo Zones", async () => {
+    const err = new Error("Backend offline");
+    err.status = 503;
+    mockGetCurrent.mockRejectedValue(err);
+
+    renderFireRiskMap();
+
+    await waitFor(() => {
+      expect(screen.getByText("DEMO MODE")).toBeInTheDocument();
+    });
+
+    // Demo sample data contains a risk_factor: 1 zone, but must NOT trigger a genuine active fire alert
+    expect(screen.queryByText(/Extreme Risk Active:/i)).not.toBeInTheDocument();
+  });
+
+  it("never labels forecasts without valid backend metadata as live", async () => {
+    // Missing meta entirely on a non-empty response
+    mockGetCurrent.mockResolvedValue({
+      type: "FeatureCollection",
+      features: LIVE_BACKEND_GEOJSON.features,
+    });
+
+    renderFireRiskMap();
+
+    await waitFor(() => {
+      expect(screen.getByText("STALE DATA")).toBeInTheDocument();
+      expect(screen.getByText(/Stale Forecast:/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByText("LIVE SYNC")).not.toBeInTheDocument();
+  });
+
+  it("prevents a late older HTTP response from overwriting newer WebSocket forecast data", async () => {
+    let resolveHttp: (val: any) => void;
+    mockGetCurrent.mockReturnValue(
+      new Promise((resolve) => {
+        resolveHttp = resolve;
+      })
+    );
+
+    renderFireRiskMap();
+
+    // Newer WebSocket forecast arrives BEFORE initial HTTP request completes
+    const newerWsPayload = {
+      type: "FeatureCollection",
+      features: [
+        {
+          ...LIVE_BACKEND_GEOJSON.features[0],
+          properties: { risk_factor: 1, fire_probability: 0.96 },
+        },
+      ],
+      meta: {
+        status: "live",
+        generated_at: "2026-12-20T06:10:00+00:00",
+        age_seconds: 0,
+        stale_after_seconds: 900,
+      },
+    };
+
+    act(() => {
+      wsInstances[0].onopen?.();
+      wsInstances[0].onmessage?.({ data: JSON.stringify(newerWsPayload) });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/1 zone\(s\) under Catastrophic conditions/i)).toBeInTheDocument();
+    });
+
+    // Older HTTP response resolves afterward with older timestamp and risk_factor: 4
+    act(() => {
+      resolveHttp!({
+        type: "FeatureCollection",
+        features: [
+          {
+            ...LIVE_BACKEND_GEOJSON.features[1],
+            properties: { risk_factor: 4, fire_probability: 0.12 },
+          },
+        ],
+        meta: {
+          status: "live",
+          generated_at: "2026-12-20T06:00:00+00:00",
+          age_seconds: 600,
+          stale_after_seconds: 900,
+        },
+      });
+    });
+
+    // Newer WebSocket forecast (1 Extreme zone) must remain preserved
+    await waitFor(() => {
+      expect(screen.getByText(/1 zone\(s\) under Catastrophic conditions/i)).toBeInTheDocument();
+    });
+    const latest = geoJsonCalls[geoJsonCalls.length - 1];
+    expect(latest.data.features[0].properties.fire_probability).toBe(0.96);
+  });
+
+  it("displays Unavailable instead of fabricated area, containment, or weather values when not supplied by API", async () => {
+    mockGetCurrent.mockResolvedValue(LIVE_BACKEND_GEOJSON);
+    renderFireRiskMap();
+
+    await waitFor(() => {
+      expect(featureClickHandlers.has(0)).toBe(true);
+    });
+
+    act(() => {
+      featureClickHandlers.get(0)();
+    });
+
+    const drawer = screen.getByLabelText("Incident Detail Panel");
+    expect(drawer).not.toHaveTextContent("4,850 ha");
+    expect(drawer).not.toHaveTextContent("45 km/h NW");
+    expect(drawer).toHaveTextContent("Unavailable");
+
+    fireEvent.click(screen.getByRole("button", { name: /SITREP/i }));
+    const sitrepDoc = document.querySelector(".sitrep-document");
+    expect(sitrepDoc).not.toBeNull();
+    expect(sitrepDoc).not.toHaveTextContent("42°C");
+    expect(sitrepDoc).not.toHaveTextContent("45 km/h NW");
+    expect(sitrepDoc).not.toHaveTextContent("Bairnsdale Community Relief Centre");
+    expect(sitrepDoc).toHaveTextContent("Unavailable");
+  });
 });

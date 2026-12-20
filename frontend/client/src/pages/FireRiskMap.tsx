@@ -154,6 +154,54 @@ const getRiskColor = (risk: number) => {
   }
 };
 
+function parseValidTimestampMs(value?: string): number | null {
+  if (!value || typeof value !== 'string') return null;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/**
+ * Strictly classify forecast freshness metadata from Backend responses.
+ * Never labels a forecast as "live" unless valid backend metadata explicitly
+ * reports status === "live" with a valid generated_at timestamp.
+ */
+function resolveForecastMeta(
+  rawMeta: ForecastMetaState | undefined | null,
+  featureCount: number
+): ForecastMetaState {
+  if (rawMeta && typeof rawMeta === 'object') {
+    if (rawMeta.status === 'live') {
+      if (parseValidTimestampMs(rawMeta.generated_at) !== null) {
+        return rawMeta;
+      }
+      return {
+        ...rawMeta,
+        status: 'stale',
+        message:
+          rawMeta.message ||
+          'Forecast freshness timestamp is missing or invalid; treating data as stale rather than live.',
+      };
+    }
+
+    if (rawMeta.status === 'stale' || rawMeta.status === 'unavailable') {
+      return rawMeta;
+    }
+  }
+
+  if (featureCount > 0) {
+    return {
+      status: 'stale',
+      message:
+        'Forecast freshness metadata is missing or invalid; treating data as stale rather than live.',
+    };
+  }
+
+  return {
+    status: 'unavailable',
+    message: 'No forecast is available yet.',
+  };
+}
+
 export default function MapPage() {
   const mapRef = useRef<L.Map | null>(null);
   const baseTileRef = useRef<L.TileLayer | null>(null);
@@ -169,9 +217,9 @@ export default function MapPage() {
   const [selectedZone, setSelectedZone] = useState<ZoneFeature | null>(null);
   const [selectedRisks, setSelectedRisks] = useState<number[]>([1, 2, 3, 4, 5]);
   const [activeLayers, setActiveLayers] = useState({
-    hotspots: true,
-    wind: true,
-    shelters: true
+    hotspots: false,
+    wind: false,
+    shelters: false
   });
   const [forecastStep, setForecastStep] = useState<number>(0);
   const [isWsConnected, setIsWsConnected] = useState<boolean>(false);
@@ -368,12 +416,10 @@ export default function MapPage() {
       .addTo(hotspotsGroup);
 
     L.marker([-37.14, 142.47], { icon: flameDivIcon })
-      .bindPopup('<b>Grampians West Fire</b><br>Active crown fire reported<br><b>Intensity:</b> Moderate (FRP 95 MW)')
+      .bindPopup('<b>Simulated Hotspot Overlay</b><br>Demo reference marker (live hotspot feed not yet connected)')
       .addTo(hotspotsGroup);
 
-    hotspotsGroup.addTo(map);
-
-    // 2. Wind Direction Vectors Layer Group (45 km/h NW)
+    // 2. Wind Direction Vectors Layer Group (Optional Simulated Overlay)
     const windGroup = L.layerGroup();
     windLayerGroupRef.current = windGroup;
 
@@ -402,13 +448,11 @@ export default function MapPage() {
       });
 
       L.marker(coords, { icon: windIcon })
-        .bindPopup('<b>Wind Velocity Vector</b><br>Speed: 45 km/h<br>Direction: North-West (NW)<br>Gusting up to 65 km/h')
+        .bindPopup('<b>Simulated Wind Overlay</b><br>Live meteorological wind feed not yet connected')
         .addTo(windGroup);
     });
 
-    windGroup.addTo(map);
-
-    // 3. Shelters & Road Closures Layer Group
+    // 3. Shelters & Road Closures Layer Group (Optional Simulated Overlay)
     const sheltersGroup = L.layerGroup();
     sheltersLayerGroupRef.current = sheltersGroup;
 
@@ -447,13 +491,13 @@ export default function MapPage() {
       });
 
       L.marker(r.coords as [number, number], { icon: roadIcon })
-        .bindPopup(`<b>ROAD CLOSED</b><br>${r.name}<br><span style="color:#b91c1c;">${r.reason}</span>`)
+        .bindPopup(`<b>Simulated Road Closure Overlay</b><br>${r.name}<br><span style="color:#b91c1c;">Live road-closure telemetry not yet connected</span>`)
         .addTo(sheltersGroup);
     });
 
-    sheltersGroup.addTo(map);
-
     let isMounted = true;
+    let hasReceivedWsForecast = false;
+    let latestWsTimestampMs: number | null = null;
 
     // Load initial forecast data via shared forecastApi client
     const loadGeoJSON = async () => {
@@ -462,20 +506,21 @@ export default function MapPage() {
         if (!isMounted) return;
 
         const normalised = normaliseForecastCollection(rawData) as ForecastCollection;
+        const resolvedMeta = resolveForecastMeta(normalised.meta, normalised.features.length);
+
+        // Prevent older HTTP responses from overwriting newer WebSocket forecast data
+        if (hasReceivedWsForecast) {
+          const httpTs = parseValidTimestampMs(resolvedMeta.generated_at);
+          if (httpTs === null || latestWsTimestampMs === null || httpTs <= latestWsTimestampMs) {
+            return;
+          }
+        }
+
         setGeoData(normalised);
-
-        // Preserve additive back-compat guarantee from fire-risk-map-graceful-degradation.md:
-        // missing meta with present features is treated as live; empty features defaults to unavailable.
-        const resolvedMeta: ForecastMetaState = normalised.meta
-          ? normalised.meta
-          : normalised.features.length > 0
-            ? { status: 'live', stale_after_seconds: 900 }
-            : { status: 'unavailable', message: 'No forecast is available yet.' };
-
         setForecastMeta(resolvedMeta);
         setStatusDismissed(false);
       } catch (error: any) {
-        if (!isMounted) return;
+        if (!isMounted || hasReceivedWsForecast) return;
         console.warn('Backend forecast API unavailable, rendering sample Victoria risk map:', error);
         const fallbackData = normaliseForecastCollection(ENRICHED_SAMPLE_GEOJSON) as ForecastCollection;
         setGeoData(fallbackData);
@@ -504,13 +549,14 @@ export default function MapPage() {
         const raw = JSON.parse(event.data);
         const normalised = normaliseForecastCollection(raw) as ForecastCollection;
         if (!isMounted) return;
+        const resolvedMeta = resolveForecastMeta(normalised.meta, normalised.features.length);
+        hasReceivedWsForecast = true;
+        const wsTs = parseValidTimestampMs(resolvedMeta.generated_at);
+        if (wsTs !== null) {
+          latestWsTimestampMs = wsTs;
+        }
         setGeoData(normalised);
-        setForecastMeta(
-          normalised.meta || {
-            status: 'live',
-            age_seconds: 0,
-          }
-        );
+        setForecastMeta(resolvedMeta);
         setStatusDismissed(false);
       } catch (error) {
         console.error('WebSocket forecast payload error:', error);
@@ -540,10 +586,15 @@ export default function MapPage() {
     }
   }, [selectedRisks, forecastStep, geoData, renderGeoJSON]);
 
-  // Compute active extreme zones dynamically from current forecast data
+  // Compute active extreme zones dynamically from genuine forecast data only
+  // Demo / fallback sample forecasts must never trigger genuine active fire alerts.
+  const isDemoMode = forecastMeta?.status === 'fallback';
   const extremeZones = useMemo(
-    () => (geoData?.features || []).filter((f) => f.properties?.risk_factor === 1),
-    [geoData]
+    () =>
+      isDemoMode
+        ? []
+        : (geoData?.features || []).filter((f) => f.properties?.risk_factor === 1),
+    [geoData, isDemoMode]
   );
   const primaryExtremeZone = extremeZones[0] || null;
 
@@ -664,12 +715,7 @@ export default function MapPage() {
         <SituationReportModal
           isOpen={isSitrepOpen}
           onClose={() => setIsSitrepOpen(false)}
-          weatherData={{
-            temp: '42°C',
-            wind: '45 km/h NW',
-            humidity: '18%',
-            visibility: '3 km'
-          }}
+          weatherData={null}
           zonesData={geoData}
           forecastMeta={forecastMeta}
         />
