@@ -65,6 +65,20 @@ jobs:
              WHERE tr.datetime_record >= NOW() - interval '15 days'
              AND fir.record_type='ACTIVE' AND fir.source='NASA_FIRMS'
           )::text;
+          SELECT 'Recent weather rows: ' || count(*)::text ||
+                 '; populated temperature: ' || count(wo.era5land_temperature_2m_c)::text ||
+                 '; dewpoint: ' || count(wo.era5_dewpoint_temperature_2m_c)::text ||
+                 '; precipitation: ' || count(wo.era5_total_precipitation)::text ||
+                 '; U wind: ' || count(wo.era5_u_component_of_wind_10m)::text ||
+                 '; V wind: ' || count(wo.era5_v_component_of_wind_10m)::text ||
+                 '; solar radiation: ' || count(wo.era5land_surface_solar_radiation_downwards)::text ||
+                 '; skin temperature: ' || count(wo.era5land_skin_temperature_c)::text
+          FROM public.weather_observation wo JOIN public.time_registry tr ON wo.time_id=tr.time_id
+          WHERE tr.datetime_record >= NOW() - interval '15 days' AND tr.datetime_record <= NOW();
+          SELECT 'Recent FIRMS pipeline logs: ' || count(*)::text ||
+                 '; sample-tagged runs: ' || count(*) FILTER (WHERE sources_succeeded LIKE '%SAMPLE_DATA%')::text
+          FROM public.pipeline_run_log
+          WHERE pipeline_name='firms_active_fire' AND started_at >= NOW() - interval '15 days';
           ROLLBACK;
           SQL
           then
