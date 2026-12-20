@@ -538,8 +538,10 @@ describe('Forecast validation regression', () => {
     render(<FireRiskMap />);
     await waitFor(() => expect(polygons()).toHaveLength(1));
     fireEvent.click(polygons()[0]);
+    expect(screen.getByLabelText('Forecast zone details')).toBeInTheDocument();
     act(() => sockets[0].onmessage?.({ data: JSON.stringify(forecast(liveMeta(), [3])) }));
     await waitFor(() => expect(polygons()[0].getAttribute('stroke')).toBe('#ffd043'));
+    expect(screen.queryByLabelText('Forecast zone details')).toBeNull();
     expect(document.querySelector('.critical-alert-banner')).toBeNull();
   });
 });
