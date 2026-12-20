@@ -1,6 +1,7 @@
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from math import isfinite
 
 
 DEFAULT_INPUT_STEPS = 30
@@ -41,7 +42,7 @@ class AIRequestBuilder:
         features = []
 
         for location_id, records in grouped.items():
-            records.sort(key=lambda item: item["datetime_record"])
+            records.sort(key=lambda item: self._utc_timestamp(item["datetime_record"]))
             records = records[-input_steps:]
 
             if len(records) < input_steps:
@@ -49,6 +50,15 @@ class AIRequestBuilder:
 
             observations = []
             timestamps = []
+            aligned_times = [self._utc_timestamp(record["datetime_record"]) for record in records]
+            if any(
+                value.hour not in (0, 12) or value.minute or value.second or value.microsecond
+                for value in aligned_times
+            ) or any(
+                right - left != timedelta(hours=12)
+                for left, right in zip(aligned_times, aligned_times[1:])
+            ):
+                raise ValueError(f"Expected consecutive 12-hour UTC observations for location_id {location_id}")
 
             for record in records:
                 row = []
@@ -69,7 +79,10 @@ class AIRequestBuilder:
                             f"AI feature '{ai_feature}'"
                         )
 
-                    row.append(float(value))
+                    numeric_value = float(value)
+                    if not isfinite(numeric_value):
+                        raise ValueError(f"Non-finite DE value {de_field}")
+                    row.append(numeric_value)
 
                 # Eighth ConvLSTM channel: previous burning state.
                 burning = record.get(BURNING_FEATURE)
@@ -81,9 +94,7 @@ class AIRequestBuilder:
                         "historical burning state for every timestep."
                     )
 
-                burning = int(burning)
-
-                if burning not in (0, 1):
+                if isinstance(burning, bool) or burning not in (0, 1):
                     raise ValueError(
                         f"Invalid is_burning value {burning} for "
                         f"location_id {location_id}; expected 0 or 1."
@@ -92,12 +103,7 @@ class AIRequestBuilder:
                 row.append(float(burning))
                 observations.append(row)
 
-                timestamp = record["datetime_record"]
-
-                if isinstance(timestamp, datetime):
-                    timestamp = timestamp.isoformat()
-
-                timestamps.append(timestamp)
+                timestamps.append(self._utc_timestamp(record["datetime_record"]).isoformat())
 
             latest = records[-1]
 
@@ -139,6 +145,17 @@ class AIRequestBuilder:
             "feature_names": feature_names + [BURNING_FEATURE],
             "schema_version": "1.0"
         }
+
+    @staticmethod
+    def _utc_timestamp(value) -> datetime:
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value)
+        if not isinstance(value, datetime):
+            raise ValueError("Missing or invalid datetime_record")
+        # The DE timestamp column is timestamp without time zone and documented as UTC.
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
     @staticmethod
     def _build_grid_polygon(

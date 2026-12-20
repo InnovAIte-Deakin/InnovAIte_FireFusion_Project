@@ -3,10 +3,10 @@ import json
 import os
 from pathlib import Path
 
-import joblib
 import numpy as np
 import torch
 
+from src.models.bushfire.scaler_bundle import load_scaler_bundle
 from src.models.bushfire.ts_convlstm_forecaster import (
     MultivariateTSForecaster,
 )
@@ -26,7 +26,6 @@ class ModelService:
     GRID_HEIGHT = 142
     GRID_WIDTH = 200
     INPUT_CHANNELS = 8
-    FIRE_THRESHOLD = 0.877643346786499
 
     def __init__(self, messaging: MessagingService):
         self.messaging = messaging
@@ -41,7 +40,7 @@ class ModelService:
         scaler_path = Path(
             os.getenv(
                 "CONVLSTM_SCALER_PATH",
-                "/app/models/bushfire/convlstm_scaler.pkl",
+                "/app/models/bushfire/convlstm_scaler.json",
             )
         )
         axes_path = Path(
@@ -85,21 +84,31 @@ class ModelService:
         )
         self.model.eval()
 
-        self.scaler_bundle = joblib.load(scaler_path)
+        self.scaler_bundle = load_scaler_bundle(scaler_path)
         self.scaler = self.scaler_bundle["scaler"]
 
-        expected_features = self.scaler_bundle.get("weather_features")
-        if not expected_features or len(expected_features) != 7:
-            raise ValueError(
-                "ConvLSTM scaler must define exactly seven weather features."
-            )
+        expected_features = [
+            "era5land_temperature_2m_c",
+            "era5_dewpoint_temperature_2m_c",
+            "era5_total_precipitation",
+            "era5_u_component_of_wind_10m",
+            "era5_v_component_of_wind_10m",
+            "era5land_surface_solar_radiation_downwards",
+            "era5land_skin_temperature_c",
+            "is_burning",
+        ]
+        if (
+            self.scaler_bundle["input_channel_order"] != expected_features
+            or self.scaler_bundle["input_steps"] != self.INPUT_STEPS
+            or tuple(self.scaler_bundle["grid_shape"]) != (self.GRID_HEIGHT, self.GRID_WIDTH)
+            or self.scaler_bundle["horizon"] != 1
+        ):
+            raise ValueError("ConvLSTM scaler metadata does not match the model contract")
 
-        self.threshold = float(
-            self.scaler_bundle.get(
-                "fire_threshold",
-                self.FIRE_THRESHOLD,
-            )
-        )
+        self.threshold = float(self.scaler_bundle["fire_threshold"])
+        # The published axes define south-west corners, not cell centres.
+        self._get_cell_edges(self.lats)
+        self._get_cell_edges(self.lons)
 
         print(f"Loaded ConvLSTM checkpoint: {model_path}")
         print(f"Loaded ConvLSTM scaler: {scaler_path}")
@@ -113,7 +122,7 @@ class ModelService:
                 "Legacy FireEvent lists cannot be used as ConvLSTM input."
             )
 
-        values = np.asarray(payload["input_tensor"], dtype=np.float32)
+        values = np.array(payload["input_tensor"], dtype=np.float32, copy=True)
 
         expected_shape = (
             self.INPUT_STEPS,
@@ -150,6 +159,9 @@ class ModelService:
             7,
         )
 
+        if not np.isfinite(values).all():
+            raise ValueError("Scaled ConvLSTM input contains non-finite values.")
+
         # ConvLSTM expects [batch, time, height, width, channels].
         return torch.from_numpy(values).unsqueeze(0).to(self.device)
 
@@ -161,13 +173,12 @@ class ModelService:
 
         differences = np.diff(axis)
 
-        if not (np.all(differences > 0) or np.all(differences < 0)):
-            raise ValueError("Grid axis must be strictly monotonic.")
+        if not np.isfinite(axis).all() or not np.all(differences > 0):
+            raise ValueError("Grid axis must be finite and strictly ascending.")
 
-        edges = np.empty(len(axis) + 1, dtype=np.float64)
-        edges[1:-1] = (axis[:-1] + axis[1:]) / 2
-        edges[0] = axis[0] - differences[0] / 2
-        edges[-1] = axis[-1] + differences[-1] / 2
+        # AI Modelling's README specifies each axis coordinate is the
+        # south-west corner; only the final outer edge is extrapolated.
+        edges = np.append(axis, axis[-1] + differences[-1])
 
         return edges
 
@@ -188,7 +199,7 @@ class ModelService:
 
         features = []
 
-        rows, cols = np.where(probabilities >= self.threshold)
+        rows, cols = np.where(probabilities > self.threshold)
 
         for row, col in zip(rows, cols):
             west = float(min(lon_edges[col], lon_edges[col + 1]))
@@ -204,10 +215,10 @@ class ModelService:
                 [west, south],
             ]]
 
-            risk_factor = min(
-                5,
-                max(1, int(np.ceil(float(probabilities[row, col]) * 5))),
-            )
+            probability = float(probabilities[row, col])
+            # The frontend uses 1 for extreme and 5 for very low.
+            # Match AI Modelling's probability thresholds exactly.
+            risk_factor = 5 - sum(probability >= boundary for boundary in (0.2, 0.4, 0.6, 0.8))
 
             features.append(
                 Feature(
@@ -218,6 +229,7 @@ class ModelService:
                     ),
                     properties=Properties(
                         risk_factor=risk_factor,
+                        fire_probability=probability,
                     ),
                 )
             )
