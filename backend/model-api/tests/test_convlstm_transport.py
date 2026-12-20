@@ -72,6 +72,23 @@ class TransportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 transport.assemble_verified_source(times, detections, [(*weather[0][:-1], None)] + weather[1:], self.start, self.end, lats, lons)
 
+    def test_postgres_real_coordinate_precision(self):
+        # The local legacy schema stores coordinates as float32. The query
+        # casts them to float64 before transmission to avoid decimal text
+        # rounding in PostgreSQL's REAL output.
+        with patch.object(transport, "SHAPE", (30, 2, 2, 8)):
+            lats = [-39.12783907, -39.09298750]
+            lons = [149.83898939, 149.88390516]
+            times = [self.start + timedelta(hours=12*t) for t in range(30)]
+            weather = [(stamp, float(np.float32(lat)), float(np.float32(lon)),
+                        20, 10, 0, 2, 3, 4, 21)
+                       for stamp in times for lat in lats for lon in lons]
+            grid = transport.assemble_verified_source(times, [], weather, self.start, self.end, lats, lons)
+            self.assertEqual(grid.shape, (30, 2, 2, 8))
+            off_grid = [(weather[0][0], weather[0][1], weather[0][2]+.001, *weather[0][3:])] + weather[1:]
+            with self.assertRaises(ValueError):
+                transport.assemble_verified_source(times, [], off_grid, self.start, self.end, lats, lons)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,7 +13,8 @@ import numpy as np
 from psycopg import AsyncConnection
 import websockets
 
-from shared.convlstm_transport import expected_window
+from shared.convlstm_transport import expected_window, assemble_verified_source
+from app.internal.repositories.aggregator_repository import AggregatorRepository
 
 async def main():
     if os.environ.get("ALLOW_DISPOSABLE_FORECAST_FIXTURE") != "1":
@@ -77,7 +78,12 @@ async def main():
                         NOTIFY fire_events_channel, 'isolated forecast fixture';
                     """)
                 await conn.commit()
-            print("Synthetic database fixture committed; waiting for actual model output")
+            print("Synthetic database fixture committed; validating database coordinate round trip", flush=True)
+            coverage, detections, weather = await AggregatorRepository().get_verified_forecast_data(start, end)
+            tensor = await asyncio.to_thread(assemble_verified_source, coverage, detections, weather, start, end, lats, lons)
+            assert tensor.shape == (30, 142, 200, 8)
+            del tensor, weather
+            print("Database input validated; waiting for actual model output", flush=True)
             received = json.loads(await asyncio.wait_for(ws.recv(), timeout=720))
             response = await client.get("/api/bushfire-forecast")
             response.raise_for_status()

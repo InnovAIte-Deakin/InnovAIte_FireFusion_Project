@@ -256,7 +256,7 @@ class AggregatorRepository:
                 detections = [row[:3] for row in incident_rows]
                 await cursor.execute("""
                     SELECT tr.datetime_record::timestamptz,
-                           wo.original_latitude, wo.original_longitude,
+                           wo.original_latitude::double precision, wo.original_longitude::double precision,
                            wo.era5land_temperature_2m_c,
                            wo.era5_dewpoint_temperature_2m_c,
                            wo.era5_total_precipitation,
@@ -267,6 +267,8 @@ class AggregatorRepository:
                     FROM weather_observation wo
                     JOIN time_registry tr ON wo.time_id = tr.time_id
                     WHERE tr.datetime_record::timestamptz BETWEEN %s AND %s
+                      AND tr.datetime_record::timestamptz = date_trunc('hour', tr.datetime_record::timestamptz)
+                      AND EXTRACT(HOUR FROM tr.datetime_record::timestamptz) IN (0, 12)
                       AND (wo.era5land_temperature_2m_c IS NOT NULL
                            OR wo.era5_dewpoint_temperature_2m_c IS NOT NULL
                            OR wo.era5_total_precipitation IS NOT NULL

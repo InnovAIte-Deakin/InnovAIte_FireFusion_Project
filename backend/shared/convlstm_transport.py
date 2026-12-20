@@ -126,7 +126,7 @@ def assemble_verified_source(coverage, detections, weather, start, end, lats, lo
         for i in (idx, idx-1):
             if 0 <= i < len(axis) and abs(axis[i] - value) <= 1e-5:
                 return i
-        raise ValueError("Weather coordinate is not on the model grid")
+        raise ValueError("Weather coordinate is not on the model grid (canonical coordinate required)")
     values = np.empty(SHAPE, dtype="<f4")
     seen = np.zeros(SHAPE[:-1], dtype=bool)
     for stamp, lat, lon, *features in weather:
