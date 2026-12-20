@@ -118,26 +118,11 @@ jobs:
           python3 firefusion-api/test_request_builder_contract.py
           docker compose exec -T model-api python - < model-api/tests/test_convlstm_transport.py
 
-      - name: Verify trained ConvLSTM checkpoint with synthetic input
-        timeout-minutes: 15
+      - name: Verify actual ConvLSTM through database, RabbitMQ, REST and WebSocket
+        timeout-minutes: 17
         working-directory: backend
         run: |
-          docker compose exec -T model-api python - <<'PYTEST'
-          import numpy as np
-          import torch
-          from app.internal.services.model_service import ModelService
-          from shared.convlstm_transport import SHAPE
-          torch.set_num_threads(2)
-          model = ModelService(None)
-          raw = np.zeros(SHAPE, dtype=np.float32)
-          raw[..., :7] = model.scaler.mean_
-          with torch.inference_mode():
-              prediction = model.model.predict(model._prepare_input({"input_tensor": raw}))
-          prediction = np.asarray(prediction.cpu())
-          assert prediction.shape == (1, 1, 142, 200, 1), prediction.shape
-          model._build_geojson(prediction[0, 0, :, :, 0])
-          print("Actual checkpoint passed synthetic CPU inference (not live data)")
-          PYTEST
+          docker compose exec -T -e ALLOW_DISPOSABLE_FORECAST_FIXTURE=1 aggregator-api python - < aggregator-api/tests/verify_forecast_pipeline.py
 
       - name: Verify local data engineering schema and authenticated endpoints
         working-directory: backend

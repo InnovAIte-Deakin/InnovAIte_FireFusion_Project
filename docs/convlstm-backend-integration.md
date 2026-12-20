@@ -1,42 +1,47 @@
 # ConvLSTM integration verification
 
-The forecast queue now accepts only a raw little-endian float32 tensor of shape
-30 × 142 × 200 × 8, with a timezone-aware window_end header. Model API scales the
-seven environmental features once, retains the explicitly supplied binary fire
-channel, runs the packaged trained checkpoint, and emits the existing GeoJSON
-contract. Local RabbitMQ permits the 27,264,000-byte message.
+The forecast queue accepts a raw float32 tensor of shape 30 × 142 × 200 × 8
+and an explicit UTC window-end header. The Model API scales seven weather
+features once, retains the binary fire channel, runs the packaged trained
+checkpoint and emits the existing GeoJSON contract. Local RabbitMQ permits
+the 27,264,000-byte message.
 
-## Open Data Engineering / AI Modelling dependency
+The Aggregator reads weather and actual FIRMS coordinates from existing DE
+tables. It uses the model axes rather than DE location IDs, and assigns zero
+only in buckets whose FIRMS coverage is verified. Missing weather, duplicate
+cells, missing coverage and invalid incident references prevent publication.
+The notification listener also polls every five minutes to recover missed
+notifications and avoids republishing the same window within a process.
+The legacy fire-risk-inputs endpoint is diagnostic only; it does not assert
+unverified fire labels or grid indices.
 
-The following read-only source projection is **proposed**, not an existing or
-agreed Supabase object: forecast_verified_convlstm_input. In cooperation with
-Data Engineering and AI Modelling, expose one row per model cell per 12-hour
-UTC time step with the following fields:
+## Remaining cross-stream provenance requirement
 
-- observation_at (timestamptz), grid_row, grid_col, grid_latitude, grid_longitude
-  (canonical southwest grid corners from the published model axes).
-- the seven ERA5 feature names in shared/convlstm_transport.py, unscaled and in
-  the training units.
-- is_burning, an explicitly validated 0 or 1.
+The following two read-only evidence projections are **proposed**, not
+asserted to exist in Supabase:
 
-A row must be emitted only when the environmental and fire observations are
-verified against source provenance, including verified coverage for any zero.
-The existing FIRMS pipeline can insert sample data tagged NASA_FIRMS; that tag
-alone is not proof of a genuine detection. The current database cannot be
-assumed to carry all required verified observations. Do not populate this view
-from sample or historical rows by simply casting missing labels to zero.
-The full 30-step window ending at the expected 00/12 UTC slot (one-hour
-processing allowance) is required. Missing, duplicated or misaligned cells
-produce no message and leave the previously cached forecast untouched.
-The backend does not create or alter a live Supabase object.
+- forecast_verified_firms_coverage(bucket_at timestamptz): exactly one row
+  per 00:00/12:00 UTC bucket with complete verified FIRMS coverage.
+- forecast_verified_firms_incidents(bucket_at timestamptz, incident_id integer):
+  verified genuine FIRMS incident IDs for those same buckets, aligned using the
+  model's documented acquisition date/day-night convention.
 
-Before enabling live operation, confirm the window semantics, weather units,
-grid mapping, coverage policy and notification cadence with the source owners.
-Verify the actual deployed broker accepts at least 27,264,000 bytes, and
-measure peak model/aggregator memory and inference time. The local SQL migration
-only makes the existing local schema compatible; it does not migrate production.
-No synthetic input may be published into a shared or deployed prediction cache.
+Data Engineering must confirm how to attest coverage and row-level provenance.
+The existing FIRMS extractor can insert sample rows marked NASA_FIRMS; neither
+that tag nor a successful run log proves that every row is genuine. The backend
+does not create these views, turn missing data into zero, modify DE ingestion,
+or alter production Supabase. No forecast is generated if the projections are
+absent or incomplete. Weather original coordinates must match the model's
+published southwest grid corners; the full 30-step grid is required until
+AI Modelling confirms an explicit permitted missing-cell coverage policy.
 
-CI uses a synthetic tensor to exercise the actual checkpoint and separately
-validates transport and HTTP contracts against a disposable Compose stack.
-These tests are not proof of a genuine live-data forecast.
+Before live operation, validate source data using the read-only verification
+script in the deployed Aggregator environment, confirm the bucket and weather
+units with the source owners, verify the deployed broker message limit and
+measure memory/inference time under deployed resource limits. The local SQL
+migration does not migrate production.
+
+CI creates an explicitly synthetic, disposable relational fixture, fires the
+notification and waits for real checkpoint output through the broker, REST
+and WebSocket. No synthetic input is permitted in a shared or deployed cache.
+This proves integrated software flow, not live source provenance.

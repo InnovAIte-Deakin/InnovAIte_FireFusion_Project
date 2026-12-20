@@ -2,6 +2,8 @@
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
+from bisect import bisect_right, bisect_left
+from math import isfinite
 
 SHAPE = (30, 142, 200, 8)
 CONTENT_TYPE = "application/vnd.firefusion.convlstm-f32"
@@ -87,4 +89,54 @@ def assemble(rows, start, end, lats, lons):
         seen[t, row, col] = True
     if not seen.all():
         raise ValueError("Incomplete verified forecast window")
+    return checked_array(values)
+
+
+def assemble_verified_source(coverage, detections, weather, start, end, lats, lons):
+    """Map raw FIRMS detections; confirmed coverage alone permits zero labels."""
+    start, end = utc(start), utc(end)
+    times = [start + timedelta(hours=12 * i) for i in range(SHAPE[0])]
+    if end != times[-1] or len(coverage) != len(times) or {utc(t) for t in coverage} != set(times):
+        raise ValueError("Incomplete or duplicate verified FIRMS coverage")
+    lats, lons = list(lats), list(lons)
+    for axis, size in ((lats, SHAPE[1]), (lons, SHAPE[2])):
+        if len(axis) != size or any(not isfinite(v) for v in axis) or any(b <= a for a,b in zip(axis, axis[1:])):
+            raise ValueError("Invalid model grid axes")
+    slots = {t:i for i,t in enumerate(times)}
+    fire = np.zeros(SHAPE[:-1], dtype=bool)
+    def detection_index(axis, value):
+        if value is None or not isfinite(value):
+            raise ValueError("Invalid detection coordinate")
+        outer_edge = axis[-1] + (axis[-1] - axis[-2])
+        if value < axis[0] or value >= outer_edge:
+            return None
+        return bisect_right(axis, value) - 1
+    for stamp, lat, lon in detections:
+        t = slots.get(utc(stamp))
+        if t is None:
+            raise ValueError("Detection outside verified bucket")
+        r, c = detection_index(lats, lat), detection_index(lons, lon)
+        if r is not None and c is not None:
+            fire[t,r,c] = True
+    def weather_index(axis, value):
+        if value is None or not isfinite(value):
+            raise ValueError("Invalid weather coordinate")
+        # Weather must be from the canonical SW grid, not a snapped FIRMS centre.
+        idx = bisect_left(axis, value)
+        for i in (idx, idx-1):
+            if 0 <= i < len(axis) and abs(axis[i] - value) <= 1e-5:
+                return i
+        raise ValueError("Weather coordinate is not on the model grid")
+    values = np.empty(SHAPE, dtype="<f4")
+    seen = np.zeros(SHAPE[:-1], dtype=bool)
+    for stamp, lat, lon, *features in weather:
+        t = slots.get(utc(stamp))
+        r, c = weather_index(lats, lat), weather_index(lons, lon)
+        if t is None or seen[t,r,c] or len(features) != 7 or any(v is None for v in features):
+            raise ValueError("Missing, duplicate or misaligned weather observation")
+        values[t,r,c,:7] = features
+        seen[t,r,c] = True
+    if not seen.all():
+        raise ValueError("Incomplete weather grid")
+    values[...,7] = fire
     return checked_array(values)

@@ -60,8 +60,8 @@ RECENT_FIRE_INCIDENTS_V2_SQL = """
 """
 
 
-# Retrieve the weather observations and corresponding fire-state labels
-# required to construct the ConvLSTM input.
+# Diagnostic weather endpoint. The verified queue path below supplies
+# canonical indices and FIRMS labels. Do not infer labels here.
 #
 # Each record contains:
 #   - Seven ERA5 weather features.
@@ -69,9 +69,8 @@ RECENT_FIRE_INCIDENTS_V2_SQL = """
 #   - Canonical grid coordinates and indices.
 #   - The observation timestamp.
 #
-# A missing fire_occurrence record produces NULL for is_burning.
-# NULL must remain unknown and must not be treated as a confirmed
-# non-burning observation.
+# The shared schema does not guarantee model grid indices or verified coverage.
+# These fields stay unknown in this diagnostic response.
 FIRE_RISK_SOURCE_SQL = """
     SELECT
         wo.location_id,
@@ -81,8 +80,8 @@ FIRE_RISK_SOURCE_SQL = """
 
         lr.grid_latitude,
         lr.grid_longitude,
-        lr.grid_row,
-        lr.grid_col,
+        NULL::integer AS grid_row,
+        NULL::integer AS grid_col,
         lr.region_name,
 
         wo.era5land_temperature_2m_c,
@@ -93,7 +92,7 @@ FIRE_RISK_SOURCE_SQL = """
         wo.era5land_surface_solar_radiation_downwards,
         wo.era5land_skin_temperature_c,
 
-        fo.is_burning
+        NULL::integer AS is_burning
 
     FROM weather_observation wo
 
@@ -102,14 +101,6 @@ FIRE_RISK_SOURCE_SQL = """
 
     JOIN time_registry tr
         ON wo.time_id = tr.time_id
-
-    LEFT JOIN LATERAL (
-        SELECT
-            MAX(occurrence.fire_occurred) AS is_burning
-        FROM fire_occurrence occurrence
-        WHERE occurrence.location_id = wo.location_id
-          AND occurrence.event_time = tr.datetime_record
-    ) fo ON TRUE
 
     WHERE tr.datetime_record >= NOW() - make_interval(hours => %s)
 
@@ -195,24 +186,19 @@ class AggregatorRepository:
         hours: int = 720
     ) -> list[FireRiskSourceRecord]:
         """
-        Retrieve Data Engineering weather observations and fire-state
-        labels required to construct the AI Modelling forecast request.
+        Retrieve raw diagnostic weather observations; not a live forecast input.
 
         Source relationships:
 
             weather_observation
                 -> location_registry
                 -> time_registry
-                -> fire_occurrence
 
         The seven ERA5 features are read directly from
         weather_observation.
 
-        Fire-state labels are matched using location_id and the exact
-        observation timestamp.
-
-        Missing fire-state labels remain None. They must not be
-        interpreted as confirmed non-burning observations.
+        Model indices and fire-state labels are intentionally unknown here.
+        The active forecast producer uses get_verified_forecast_data instead.
         """
 
         async with await AsyncConnection.connect(
@@ -242,26 +228,52 @@ class AggregatorRepository:
                     )
                     for row in rows
                 ]
-    async def get_verified_forecast_rows(self, start, end):
-        """Read only an explicitly verified DE projection; do not infer coverage.
-
-        The view is a proposed cross-stream contract, not part of the current
-        Supabase schema. Absence must prevent a new forecast.
+    async def get_verified_forecast_data(self, start, end):
+        """Use ordinary DE tables; require an attestation for FIRMS coverage
+        and incident identity. Existing source tags cannot distinguish samples.
+        All rows are read in a single repeatable-read, read-only transaction.
         """
         async with await AsyncConnection.connect(self.db_url) as connection:
             async with connection.cursor() as cursor:
+                await cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                await cursor.execute("SET LOCAL TIME ZONE 'UTC'")
                 await cursor.execute("""
-                    SELECT observation_at, grid_row, grid_col,
-                           grid_latitude, grid_longitude,
-                           era5land_temperature_2m_c,
-                           era5_dewpoint_temperature_2m_c,
-                           era5_total_precipitation,
-                           era5_u_component_of_wind_10m,
-                           era5_v_component_of_wind_10m,
-                           era5land_surface_solar_radiation_downwards,
-                           era5land_skin_temperature_c, is_burning
-                    FROM forecast_verified_convlstm_input
-                    WHERE observation_at BETWEEN %s AND %s
+                    SELECT bucket_at FROM forecast_verified_firms_coverage
+                    WHERE bucket_at BETWEEN %s AND %s
+                    LIMIT 31
+                """, (start, end))
+                coverage = [row[0] for row in await cursor.fetchall()]
+                await cursor.execute("""
+                    SELECT v.bucket_at, fir.original_latitude, fir.original_longitude,
+                           fir.record_type, fir.source
+                    FROM forecast_verified_firms_incidents v
+                    LEFT JOIN fire_incident_record fir ON fir.incident_id = v.incident_id
+                    WHERE v.bucket_at BETWEEN %s AND %s
+                """, (start, end))
+                incident_rows = await cursor.fetchall()
+                if any(row[3:] != ("ACTIVE", "NASA_FIRMS") for row in incident_rows):
+                    raise ValueError("Verified incident reference is missing or not an active FIRMS record")
+                detections = [row[:3] for row in incident_rows]
+                await cursor.execute("""
+                    SELECT tr.datetime_record::timestamptz,
+                           wo.original_latitude, wo.original_longitude,
+                           wo.era5land_temperature_2m_c,
+                           wo.era5_dewpoint_temperature_2m_c,
+                           wo.era5_total_precipitation,
+                           wo.era5_u_component_of_wind_10m,
+                           wo.era5_v_component_of_wind_10m,
+                           wo.era5land_surface_solar_radiation_downwards,
+                           wo.era5land_skin_temperature_c
+                    FROM weather_observation wo
+                    JOIN time_registry tr ON wo.time_id = tr.time_id
+                    WHERE tr.datetime_record::timestamptz BETWEEN %s AND %s
+                      AND (wo.era5land_temperature_2m_c IS NOT NULL
+                           OR wo.era5_dewpoint_temperature_2m_c IS NOT NULL
+                           OR wo.era5_total_precipitation IS NOT NULL
+                           OR wo.era5_u_component_of_wind_10m IS NOT NULL
+                           OR wo.era5_v_component_of_wind_10m IS NOT NULL
+                           OR wo.era5land_surface_solar_radiation_downwards IS NOT NULL
+                           OR wo.era5land_skin_temperature_c IS NOT NULL)
                     LIMIT 852001
                 """, (start, end))
-                return await cursor.fetchall()
+                return coverage, detections, await cursor.fetchall()

@@ -54,6 +54,24 @@ class TransportTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     transport.assemble(bad, self.start, self.end, lats, lons)
 
+    def test_verified_coverage_maps_detections_and_zeros(self):
+        with patch.object(transport, "SHAPE", (30, 2, 2, 8)):
+            lats, lons = [-38., -37.], [144., 145.]
+            times = [self.start + timedelta(hours=12*t) for t in range(30)]
+            weather = [(stamp, lat, lon, 20, 10, 0, 2, 3, 4, 21)
+                       for stamp in times for lat in lats for lon in lons]
+            detections = [(times[-1], -36.5, 145.5), (times[0], -39, 144.5)]
+            result = transport.assemble_verified_source(times, detections, weather, self.start, self.end, lats, lons)
+            self.assertEqual(result[...,7].sum(), 1)
+            self.assertEqual(result[-1,1,1,7], 1)
+            for bad in (times[:-1], times + [times[0]]):
+                with self.assertRaises(ValueError):
+                    transport.assemble_verified_source(bad, detections, weather, self.start, self.end, lats, lons)
+            with self.assertRaises(ValueError):
+                transport.assemble_verified_source(times, detections, weather[:-1], self.start, self.end, lats, lons)
+            with self.assertRaises(ValueError):
+                transport.assemble_verified_source(times, detections, [(*weather[0][:-1], None)] + weather[1:], self.start, self.end, lats, lons)
+
 
 if __name__ == "__main__":
     unittest.main()
