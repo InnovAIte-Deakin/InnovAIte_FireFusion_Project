@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AlertOctagon, ChevronRight, X } from 'lucide-react';
 
-export default function CriticalAlertBanner({ extremeZonesCount = 1, onFocusCritical }) {
+export default function CriticalAlertBanner({ extremeZonesCount = 0, onFocusCritical }) {
   const [dismissed, setDismissed] = useState(false);
 
   if (dismissed || extremeZonesCount === 0) return null;
@@ -14,7 +14,7 @@ export default function CriticalAlertBanner({ extremeZonesCount = 1, onFocusCrit
           <span>CRITICAL</span>
         </div>
         <p className="alert-message">
-          <strong>Extreme Risk Active:</strong> {extremeZonesCount} zone(s) under Catastrophic conditions.
+          <strong>Extreme risk forecast:</strong> {extremeZonesCount} zone(s) at Level 1 (Extreme) in the latest forecast.
         </p>
       </div>
 
@@ -23,7 +23,7 @@ export default function CriticalAlertBanner({ extremeZonesCount = 1, onFocusCrit
           type="button"
           className="alert-focus-btn"
           onClick={onFocusCritical}
-          title="Zoom to primary extreme fire sector"
+          title="Zoom to a Level 1 forecast zone"
         >
           <span>View Sector</span>
           <ChevronRight size={13} />

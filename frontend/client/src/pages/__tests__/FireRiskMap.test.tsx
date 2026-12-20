@@ -1,5 +1,5 @@
 import React from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { SidebarCollapseProvider } from "../../components/SidebarCollapseContext.jsx";
 
@@ -79,23 +79,7 @@ vi.mock("reconnecting-websocket", () => {
   return { default: MockReconnectingWebSocket };
 });
 
-// Mock only getCurrent while keeping real normaliseForecastCollection & URL helpers
 const mockGetCurrent = vi.fn();
-vi.mock("../../apis/forecast-api", async () => {
-  const actual = await vi.importActual("../../apis/forecast-api");
-  return {
-    ...actual,
-    default: {
-      ...actual.default,
-      getCurrent: (...args) => mockGetCurrent(...args),
-    },
-    forecastApi: {
-      ...actual.forecastApi,
-      getCurrent: (...args) => mockGetCurrent(...args),
-    },
-  };
-});
-
 import MapPage from "../FireRiskMap.tsx";
 
 const LIVE_BACKEND_GEOJSON = {
@@ -158,10 +142,13 @@ function renderFireRiskMap() {
 describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubGlobal('fetch', async () => { try { const data = await mockGetCurrent(); return { ok: true, json: async () => data }; } catch (e) { return { ok: false, status: 503 }; } });
     geoJsonCalls.length = 0;
     featureClickHandlers.clear();
     wsInstances.length = 0;
   });
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it("renders live backend GeoJSON polygons with inverse 1..5 risk colour scale and dynamic alert count", async () => {
     mockGetCurrent.mockResolvedValue(LIVE_BACKEND_GEOJSON);
@@ -182,8 +169,8 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
     expect(latestCall.options.style({ properties: { risk_factor: 5 } }).color).toBe("#95a5a6");
 
     // Critical alert banner dynamically reflects 1 extreme zone from backend payload
-    expect(screen.getByText(/Extreme Risk Active:/i)).toBeInTheDocument();
-    expect(screen.getByText(/1 zone\(s\) under Catastrophic conditions/i)).toBeInTheDocument();
+    expect(screen.getByText(/Extreme risk forecast:/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 zone\(s\) at Level 1/i)).toBeInTheDocument();
 
     // Simulate WebSocket handshake opening -> badge switches to LIVE SYNC
     act(() => {
@@ -206,18 +193,18 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
       featureClickHandlers.get(0)();
     });
 
-    expect(screen.getByText("Victorian Forecast Sector #1")).toBeInTheDocument();
+    expect(screen.getByText("Forecast zone")).toBeInTheDocument();
     expect(screen.getByText("84%")).toBeInTheDocument();
-    expect(screen.getByText("37.400° S, 147.300° E")).toBeInTheDocument();
-    expect(screen.getByText("Updated 2m ago")).toBeInTheDocument();
+    expect(screen.getByText("Centre: 37.40° S, 147.30° E")).toBeInTheDocument();
+    expect(screen.getAllByText("Updated 2 min ago")[0]).toBeInTheDocument();
 
     // Click Medium polygon (fire_probability omitted per contract)
     act(() => {
       featureClickHandlers.get(1)();
     });
 
-    expect(screen.getByText("Victorian Forecast Sector #2")).toBeInTheDocument();
-    expect(screen.getByText("Not supplied")).toBeInTheDocument();
+    expect(screen.getByText("Forecast zone")).toBeInTheDocument();
+    expect(screen.getByLabelText("Forecast zone details")).not.toHaveTextContent("%");
   });
 
   it("renders backend forecast sectors dynamically in SituationReportModal sorted by severity", async () => {
@@ -235,7 +222,7 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /SITREP/i }));
 
-    expect(screen.getByText(/SOURCE STATUS: LIVE/i)).toBeInTheDocument();
+    expect(screen.getByTestId("forecast-status-badge")).toHaveAttribute("data-status", "live");
     const rows = screen.getAllByRole("row");
     // Row 0 is thead; Row 1 must be Level 1 Extreme (sorted first), Row 2 Level 3 Medium
     expect(rows[1]).toHaveTextContent("Level 1: Extreme");
@@ -277,37 +264,16 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/2 zone\(s\) under Catastrophic conditions/i)).toBeInTheDocument();
+      expect(screen.getByText(/2 zone\(s\) at Level 1/i)).toBeInTheDocument();
     });
   });
 
-  it("shows No Live Forecast banner on empty unavailable response and supports Load Demo Zones", async () => {
-    mockGetCurrent.mockResolvedValue({
-      type: "FeatureCollection",
-      features: [],
-      meta: {
-        status: "unavailable",
-        stale_after_seconds: 900,
-        message: "No forecast is available yet.",
-      },
-    });
-
+  it("shows unavailable without demo zones", async () => {
+    mockGetCurrent.mockResolvedValue({type:"FeatureCollection",features:[],meta:{status:"unavailable",message:"No forecast is available yet."}});
     renderFireRiskMap();
-
-    await waitFor(() => {
-      expect(screen.getByText(/No Live Forecast:/i)).toBeInTheDocument();
-    });
-    expect(screen.getByText(/No forecast is available yet\./i)).toBeInTheDocument();
-    expect(screen.queryByText(/Extreme Risk Active:/i)).not.toBeInTheDocument();
-
-    // User clicks Load Demo Zones
-    fireEvent.click(screen.getByRole("button", { name: /Load Demo Zones/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText("DEMO MODE")).toBeInTheDocument();
-      const latest = geoJsonCalls[geoJsonCalls.length - 1];
-      expect(latest?.data?.features).toHaveLength(4);
-    });
+    await waitFor(() => expect(screen.getByTestId("forecast-status-badge")).toHaveAttribute("data-status","unavailable"));
+    expect(screen.queryByRole("button",{name:/Load Demo Zones/i})).toBeNull();
+    expect(geoJsonCalls.at(-1).data.features).toHaveLength(0);
   });
 
   it("keeps rendering polygons and displays STALE DATA warning when meta.status is stale", async () => {
@@ -325,29 +291,18 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
     renderFireRiskMap();
 
     await waitFor(() => {
-      expect(screen.getByText("STALE DATA")).toBeInTheDocument();
-      expect(screen.getByText(/Stale Forecast:/i)).toBeInTheDocument();
+      expect(screen.getByTestId("forecast-status-badge")).toHaveAttribute("data-status","stale");
     });
 
     const latest = geoJsonCalls[geoJsonCalls.length - 1];
     expect(latest?.data?.features).toHaveLength(2);
   });
 
-  it("falls back to demo zones with explicit DEMO MODE warning on 503 backend failure", async () => {
-    const err = new Error("Forecast data temporarily unavailable");
-    err.status = 503;
-    mockGetCurrent.mockRejectedValue(err);
-
+  it("shows no polygons after a 503 failure", async () => {
+    mockGetCurrent.mockRejectedValue(new Error("503"));
     renderFireRiskMap();
-
-    await waitFor(() => {
-      expect(screen.getByText("DEMO MODE")).toBeInTheDocument();
-      expect(screen.getByText(/Demo Fallback Mode:/i)).toBeInTheDocument();
-      expect(screen.getByText(/503/i)).toBeInTheDocument();
-    });
-
-    const latest = geoJsonCalls[geoJsonCalls.length - 1];
-    expect(latest?.data?.features).toHaveLength(4);
+    await waitFor(() => expect(screen.getByTestId("forecast-status-badge")).toHaveAttribute("data-status","unavailable"));
+    expect(geoJsonCalls.at(-1).data.features).toHaveLength(0);
   });
 
   it("verifies all 5 API risk_factor levels (1..5) and boundary fire_probability values match map colours, legend, IncidentDrawer, and SITREP", async () => {
@@ -432,7 +387,7 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
         featureClickHandlers.get(idx)();
       });
 
-      const drawer = screen.getByLabelText("Incident Detail Panel");
+      const drawer = screen.getByLabelText("Forecast zone details");
       expect(drawer).toHaveTextContent(exp.label);
       expect(drawer).toHaveTextContent(exp.prob);
     });
@@ -503,7 +458,7 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
       expect(latest?.data?.features).toHaveLength(2);
     });
 
-    expect(screen.queryByText(/Extreme Risk Active:/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Extreme risk forecast:/i)).not.toBeInTheDocument();
   });
 
   it("updates displayed risk colours, alert count, and SITREP values when WebSocket pushes risk escalation", async () => {
@@ -529,7 +484,7 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
       const latest = geoJsonCalls[geoJsonCalls.length - 1];
       expect(latest?.data?.features).toHaveLength(1);
     });
-    expect(screen.queryByText(/Extreme Risk Active:/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Extreme risk forecast:/i)).not.toBeInTheDocument();
 
     // Push escalated risk_factor: 1 (95%) over WebSocket
     act(() => {
@@ -554,7 +509,7 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/1 zone\(s\) under Catastrophic conditions/i)).toBeInTheDocument();
+      expect(screen.getByText(/1 zone\(s\) at Level 1/i)).toBeInTheDocument();
     });
 
     const latestCall = geoJsonCalls[geoJsonCalls.length - 1];
@@ -574,11 +529,11 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
     renderFireRiskMap();
 
     await waitFor(() => {
-      expect(screen.getByText("DEMO MODE")).toBeInTheDocument();
+      expect(screen.getByTestId("forecast-status-badge")).toHaveAttribute("data-status","unavailable");
     });
 
     // Demo sample data contains a risk_factor: 1 zone, but must NOT trigger a genuine active fire alert
-    expect(screen.queryByText(/Extreme Risk Active:/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Extreme risk forecast:/i)).not.toBeInTheDocument();
   });
 
   it("never labels forecasts without valid backend metadata as live", async () => {
@@ -590,10 +545,7 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
 
     renderFireRiskMap();
 
-    await waitFor(() => {
-      expect(screen.getByText("STALE DATA")).toBeInTheDocument();
-      expect(screen.getByText(/Stale Forecast:/i)).toBeInTheDocument();
-    });
+    await waitFor(() => expect(screen.getByTestId("forecast-status-badge")).toHaveAttribute("data-status", "unverified"));
     expect(screen.queryByText("LIVE SYNC")).not.toBeInTheDocument();
   });
 
@@ -630,7 +582,7 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/1 zone\(s\) under Catastrophic conditions/i)).toBeInTheDocument();
+      expect(screen.getByText(/1 zone\(s\) at Level 1/i)).toBeInTheDocument();
     });
 
     // Older HTTP response resolves afterward with older timestamp and risk_factor: 4
@@ -654,10 +606,25 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
 
     // Newer WebSocket forecast (1 Extreme zone) must remain preserved
     await waitFor(() => {
-      expect(screen.getByText(/1 zone\(s\) under Catastrophic conditions/i)).toBeInTheDocument();
+      expect(screen.getByText(/1 zone\(s\) at Level 1/i)).toBeInTheDocument();
     });
     const latest = geoJsonCalls[geoJsonCalls.length - 1];
     expect(latest.data.features[0].properties.fire_probability).toBe(0.96);
+  });
+
+  it("rejects an older WebSocket forecast after a newer WebSocket forecast", async () => {
+    mockGetCurrent.mockResolvedValue(LIVE_BACKEND_GEOJSON);
+    renderFireRiskMap();
+    await waitFor(() => expect(screen.getByTestId("forecast-status-badge")).toHaveAttribute("data-status", "live"));
+    const payload = (generated_at: string, fire_probability: number) => ({
+      ...LIVE_BACKEND_GEOJSON,
+      features: [{ ...LIVE_BACKEND_GEOJSON.features[0], properties: { risk_factor: 1, fire_probability } }],
+      meta: { ...LIVE_BACKEND_GEOJSON.meta, generated_at },
+    });
+    act(() => wsInstances[0].onmessage?.({ data: JSON.stringify(payload("2026-12-20T06:10:00+00:00", 0.96)) }));
+    await waitFor(() => expect(geoJsonCalls[geoJsonCalls.length - 1].data.features[0].properties.fire_probability).toBe(0.96));
+    act(() => wsInstances[0].onmessage?.({ data: JSON.stringify(payload("2026-12-20T06:00:00+00:00", 0.12)) }));
+    expect(geoJsonCalls[geoJsonCalls.length - 1].data.features[0].properties.fire_probability).toBe(0.96);
   });
 
   it("displays Unavailable instead of fabricated area, containment, or weather values when not supplied by API", async () => {
@@ -672,10 +639,10 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
       featureClickHandlers.get(0)();
     });
 
-    const drawer = screen.getByLabelText("Incident Detail Panel");
+    const drawer = screen.getByLabelText("Forecast zone details");
     expect(drawer).not.toHaveTextContent("4,850 ha");
     expect(drawer).not.toHaveTextContent("45 km/h NW");
-    expect(drawer).toHaveTextContent("Unavailable");
+    expect(drawer).toHaveTextContent("Not available");
 
     fireEvent.click(screen.getByRole("button", { name: /SITREP/i }));
     const sitrepDoc = document.querySelector(".sitrep-document");
@@ -683,6 +650,6 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
     expect(sitrepDoc).not.toHaveTextContent("42°C");
     expect(sitrepDoc).not.toHaveTextContent("45 km/h NW");
     expect(sitrepDoc).not.toHaveTextContent("Bairnsdale Community Relief Centre");
-    expect(sitrepDoc).toHaveTextContent("Unavailable");
+    expect(sitrepDoc).toHaveTextContent("Not available");
   });
 });

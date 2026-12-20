@@ -19,54 +19,23 @@ export default function MapControls({
   onResetView,
   currentBasemap,
   onSelectBasemap,
-  layers,
-  onToggleLayer,
   onOpenSitrep,
   isFullscreen,
   onToggleFullscreen,
-  isConnected = false,
-  forecastStatus = 'live'
+  isConnected = false
 }) {
   const [showLayerMenu, setShowLayerMenu] = useState(false);
   const [showBasemapMenu, setShowBasemapMenu] = useState(false);
-
-  const badgeVariant = !isConnected && forecastStatus === 'fallback'
-    ? 'offline'
-    : forecastStatus === 'stale' || forecastStatus === 'fallback'
-      ? 'stale'
-      : forecastStatus === 'unavailable'
-        ? 'unavailable'
-        : isConnected
-          ? 'live'
-          : 'offline';
-
-  const badgeLabel =
-    forecastStatus === 'fallback'
-      ? 'DEMO MODE'
-      : forecastStatus === 'stale'
-        ? 'STALE DATA'
-        : forecastStatus === 'unavailable'
-          ? (isConnected ? 'NO FORECAST' : 'OFFLINE')
-          : isConnected
-            ? 'LIVE SYNC'
-            : 'REST SYNC';
 
   return (
     <div className="map-controls-container">
       {/* Top Single Horizontal Row */}
       <div className="map-controls-top-row">
-        {/* Real-time Connection & Freshness Indicator */}
-        <div
-          className={`map-live-badge ${badgeVariant}`}
-          title={
-            isConnected
-              ? `WebSocket connected (forecast status: ${forecastStatus})`
-              : `WebSocket disconnected (forecast status: ${forecastStatus})`
-          }
-        >
+        {/* Real-time Connection Indicator */}
+        <div className={`map-live-badge ${isConnected ? 'live' : 'offline'}`} title={isConnected ? 'Live WebSocket active' : 'Offline / Reconnecting'}>
           <span className="live-dot" />
           <Radio size={12} className="live-icon" />
-          <span className="live-text">{badgeLabel}</span>
+          <span className="live-text">{isConnected ? 'LIVE SYNC' : 'OFFLINE'}</span>
         </div>
 
         {/* Action Buttons Group */}
@@ -149,36 +118,29 @@ export default function MapControls({
             {showLayerMenu && (
               <div className="map-dropdown-menu layer-menu">
                 <div className="dropdown-header">Overlays & Hazards</div>
-                
-                <label className="dropdown-checkbox-item">
-                  <input
-                    type="checkbox"
-                    checked={layers.hotspots}
-                    onChange={() => onToggleLayer('hotspots')}
-                  />
+
+                <p className="dropdown-unavailable-note">
+                  Not available. The server does not provide these data feeds yet, so
+                  no hotspots, wind or shelter information is shown.
+                </p>
+
+                <div className="dropdown-checkbox-item is-unavailable" aria-disabled="true">
                   <Flame size={14} className="item-icon text-red" />
-                  <span>Thermal Hotspots (Demo Overlay)</span>
-                </label>
+                  <span>Thermal Hotspots</span>
+                  <em>Not available</em>
+                </div>
 
-                <label className="dropdown-checkbox-item">
-                  <input
-                    type="checkbox"
-                    checked={layers.wind}
-                    onChange={() => onToggleLayer('wind')}
-                  />
+                <div className="dropdown-checkbox-item is-unavailable" aria-disabled="true">
                   <Wind size={14} className="item-icon text-cyan" />
-                  <span>Wind Vectors (Demo Overlay)</span>
-                </label>
+                  <span>Wind Vectors</span>
+                  <em>Not available</em>
+                </div>
 
-                <label className="dropdown-checkbox-item">
-                  <input
-                    type="checkbox"
-                    checked={layers.shelters}
-                    onChange={() => onToggleLayer('shelters')}
-                  />
+                <div className="dropdown-checkbox-item is-unavailable" aria-disabled="true">
                   <ShieldAlert size={14} className="item-icon text-amber" />
-                  <span>Shelters & Closures (Demo Overlay)</span>
-                </label>
+                  <span>Shelters & Closures</span>
+                  <em>Not available</em>
+                </div>
               </div>
             )}
           </div>
