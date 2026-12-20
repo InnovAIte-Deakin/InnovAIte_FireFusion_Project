@@ -17,8 +17,8 @@ const RISK_MAP = {
     label: 'Level 1: Extreme',
     color: '#cc2e2e',
     bg: '#fee2e2',
-    threat: 'Out of Control - Rapid Spread',
-    evacuationAdvice: 'EVACUATE IMMEDIATELY. Leaving now is the safest option. Catastrophic fire behaviour expected.',
+    threat: 'Modelled forecast risk, not a confirmed incident',
+    evacuationAdvice: 'Check VicEmergency for official warnings and instructions.',
     containment: 15,
     areaHa: 4850
   },
@@ -26,8 +26,8 @@ const RISK_MAP = {
     label: 'Level 2: High',
     color: '#cd5c00',
     bg: '#ffedd5',
-    threat: 'Active Fire Front - Uncontained',
-    evacuationAdvice: 'PREPARE TO LEAVE. Watch and Act. Conditions are dangerous and deteriorating.',
+    threat: 'Modelled forecast risk, not a confirmed incident',
+    evacuationAdvice: 'Check VicEmergency for official warnings and instructions.',
     containment: 42,
     areaHa: 2100
   },
@@ -35,8 +35,8 @@ const RISK_MAP = {
     label: 'Level 3: Medium',
     color: '#eab308',
     bg: '#fef9c3',
-    threat: 'Controlled Perimeter',
-    evacuationAdvice: 'STAY INFORMED. Monitor conditions. Follow advice of local emergency services.',
+    threat: 'Modelled forecast risk, not a confirmed incident',
+    evacuationAdvice: 'Check VicEmergency for official warnings and instructions.',
     containment: 78,
     areaHa: 650
   },
@@ -44,8 +44,8 @@ const RISK_MAP = {
     label: 'Level 4: Low',
     color: '#22c55e',
     bg: '#dcfce7',
-    threat: 'Under Control / Mopping Up',
-    evacuationAdvice: 'NORMAL AWARENESS. No immediate threat to lives or homes.',
+    threat: 'Modelled forecast risk, not a confirmed incident',
+    evacuationAdvice: 'Check VicEmergency for official warnings and instructions.',
     containment: 96,
     areaHa: 180
   },
@@ -53,8 +53,8 @@ const RISK_MAP = {
     label: 'Level 5: Very Low',
     color: '#64748b',
     bg: '#f1f5f9',
-    threat: 'Safe / Low Hazard',
-    evacuationAdvice: 'Standard seasonal vigilance. Check local fire restrictions.',
+    threat: 'Modelled forecast risk, not a confirmed incident',
+    evacuationAdvice: 'Check VicEmergency for official warnings and instructions.',
     containment: 100,
     areaHa: 0
   }
@@ -189,19 +189,19 @@ export default function IncidentDrawer({ zone, forecastMeta, onClose, onFocusZon
 
         {/* Action Checklist */}
         <div className="incident-checklist-section">
-          <h3 className="section-title">Responder & Public Directives</h3>
+          <h3 className="section-title">Official emergency information</h3>
           <ul className="directives-list">
             <li>
               <ShieldCheck size={14} className="text-green" />
-              <span>Evacuation route: Princess & Western Highway corridors</span>
+              <span>Check official evacuation routes via VicEmergency</span>
             </li>
             <li>
               <ShieldCheck size={14} className="text-green" />
-              <span>Activate neighborhood safe havens and relief centers</span>
+              <span>Verify relief centre availability with authorities</span>
             </li>
             <li>
               <ShieldCheck size={14} className="text-green" />
-              <span>Close local forest access roads and regional tracks</span>
+              <span>Check official road closure information</span>
             </li>
           </ul>
         </div>

@@ -98,9 +98,11 @@ export function normaliseForecastCollection(collection) {
   }
 
   const features = collection.features.map((feature, index) => {
-    const props = feature?.properties || {};
+    const props = feature?.properties;
+    const rings = feature?.geometry?.coordinates;
+    if (feature?.type !== 'Feature' || !props || !Number.isInteger(props.risk_factor) || props.risk_factor < 1 || props.risk_factor > 5 || (props.fire_probability != null && (!Number.isFinite(props.fire_probability) || props.fire_probability < 0 || props.fire_probability > 1)) || feature.geometry?.type !== 'Polygon' || !Array.isArray(rings) || !rings.length || !rings.every(r => Array.isArray(r) && r.length >= 4 && r.every(v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite) && Math.abs(v[0]) <= 180 && Math.abs(v[1]) <= 90) && r[0][0] === r[r.length-1][0] && r[0][1] === r[r.length-1][1])) throw new Error('Invalid forecast feature');
     const center =
-      Array.isArray(props.center) && props.center.length === 2
+      Array.isArray(props.center) && props.center.length === 2 && props.center.every(Number.isFinite) && Math.abs(props.center[0]) <= 90 && Math.abs(props.center[1]) <= 180
         ? props.center
         : computePolygonCenter(feature?.geometry);
 

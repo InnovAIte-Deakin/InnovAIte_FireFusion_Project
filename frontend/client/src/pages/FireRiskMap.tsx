@@ -171,7 +171,7 @@ function resolveForecastMeta(
 ): ForecastMetaState {
   if (rawMeta && typeof rawMeta === 'object') {
     if (rawMeta.status === 'live') {
-      if (parseValidTimestampMs(rawMeta.generated_at) !== null) {
+      if (parseValidTimestampMs(rawMeta.generated_at) !== null && parseValidTimestampMs(rawMeta.generated_at)! <= Date.now()) {
         return rawMeta;
       }
       return {
@@ -329,6 +329,7 @@ export default function MapPage() {
   // Explicitly load sample demonstration zones when no live forecast exists yet
   const handleLoadDemoZones = useCallback(() => {
     const demoData = normaliseForecastCollection(ENRICHED_SAMPLE_GEOJSON) as ForecastCollection;
+    setSelectedZone(null);
     setGeoData(demoData);
     setForecastMeta({
       status: 'fallback',
@@ -412,7 +413,7 @@ export default function MapPage() {
     });
 
     L.marker([-37.42, 147.53], { icon: flameDivIcon })
-      .bindPopup('<b>Alpine Active Fire Front</b><br>Thermal Hotspot detected by Sentinel-2<br><b>Intensity:</b> High (FRP 210 MW)')
+      .bindPopup('<b>Simulated Hotspot Overlay</b><br>Demo reference marker (not live)')
       .addTo(hotspotsGroup);
 
     L.marker([-37.14, 142.47], { icon: flameDivIcon })
@@ -472,7 +473,7 @@ export default function MapPage() {
       });
 
       L.marker(s.coords as [number, number], { icon: shelterIcon })
-        .bindPopup(`<b>Evacuation Shelter</b><br>${s.name}<br><b>Status:</b> ${s.status}`)
+        .bindPopup(`<b>Simulated Evacuation Shelter (not live)</b><br>${s.name}<br><b>Status:</b> ${s.status}`)
         .addTo(sheltersGroup);
     });
 
@@ -498,6 +499,7 @@ export default function MapPage() {
     let isMounted = true;
     let hasReceivedWsForecast = false;
     let latestWsTimestampMs: number | null = null;
+    let latestAcceptedTimestampMs: number | null = null;
 
     // Load initial forecast data via shared forecastApi client
     const loadGeoJSON = async () => {
@@ -516,6 +518,8 @@ export default function MapPage() {
           }
         }
 
+        latestAcceptedTimestampMs = parseValidTimestampMs(resolvedMeta.generated_at);
+        setSelectedZone(null);
         setGeoData(normalised);
         setForecastMeta(resolvedMeta);
         setStatusDismissed(false);
@@ -523,6 +527,7 @@ export default function MapPage() {
         if (!isMounted || hasReceivedWsForecast) return;
         console.warn('Backend forecast API unavailable, rendering sample Victoria risk map:', error);
         const fallbackData = normaliseForecastCollection(ENRICHED_SAMPLE_GEOJSON) as ForecastCollection;
+        setSelectedZone(null);
         setGeoData(fallbackData);
         setForecastMeta({
           status: 'fallback',
@@ -550,11 +555,13 @@ export default function MapPage() {
         const normalised = normaliseForecastCollection(raw) as ForecastCollection;
         if (!isMounted) return;
         const resolvedMeta = resolveForecastMeta(normalised.meta, normalised.features.length);
-        hasReceivedWsForecast = true;
         const wsTs = parseValidTimestampMs(resolvedMeta.generated_at);
+        if (latestAcceptedTimestampMs !== null && (wsTs === null || wsTs < latestAcceptedTimestampMs)) return;
+        hasReceivedWsForecast = true;
         if (wsTs !== null) {
           latestWsTimestampMs = wsTs;
         }
+        setSelectedZone(null);
         setGeoData(normalised);
         setForecastMeta(resolvedMeta);
         setStatusDismissed(false);
@@ -588,7 +595,7 @@ export default function MapPage() {
 
   // Compute active extreme zones dynamically from genuine forecast data only
   // Demo / fallback sample forecasts must never trigger genuine active fire alerts.
-  const isDemoMode = forecastMeta?.status === 'fallback';
+  const isDemoMode = forecastMeta?.status !== 'live';
   const extremeZones = useMemo(
     () =>
       isDemoMode

@@ -7,7 +7,7 @@ const SITREP_RISK_META = {
     label: 'Level 1: Extreme',
     defaultAreaHa: 4850,
     defaultContainment: 15,
-    action: 'EVACUATE IMMEDIATELY',
+    action: 'Check official VicEmergency advice',
     urgent: true,
   },
   2: {
@@ -15,7 +15,7 @@ const SITREP_RISK_META = {
     label: 'Level 2: High',
     defaultAreaHa: 2100,
     defaultContainment: 42,
-    action: 'Watch and Act - Prepare to leave',
+    action: 'Check official VicEmergency advice',
     urgent: false,
   },
   3: {
@@ -23,7 +23,7 @@ const SITREP_RISK_META = {
     label: 'Level 3: Medium',
     defaultAreaHa: 650,
     defaultContainment: 78,
-    action: 'Stay Informed & Monitor',
+    action: 'Check official VicEmergency advice',
     urgent: false,
   },
   4: {
@@ -31,7 +31,7 @@ const SITREP_RISK_META = {
     label: 'Level 4: Low',
     defaultAreaHa: 180,
     defaultContainment: 96,
-    action: 'Under Control / Patrol',
+    action: 'Check official VicEmergency advice',
     urgent: false,
   },
   5: {
@@ -39,7 +39,7 @@ const SITREP_RISK_META = {
     label: 'Level 5: Very Low',
     defaultAreaHa: 0,
     defaultContainment: 100,
-    action: 'Standard Seasonal Vigilance',
+    action: 'Check official VicEmergency advice',
     urgent: false,
   },
 };
@@ -76,7 +76,7 @@ export default function SituationReportModal({
         <div className="sitrep-modal-header no-print">
           <div>
             <h2 className="sitrep-title">Emergency Situation Report (SITREP)</h2>
-            <p className="sitrep-subtitle">State Emergency Service & CFA Operational Briefing</p>
+            <p className="sitrep-subtitle">FireFusion prototype forecast summary</p>
           </div>
 
           <div className="sitrep-header-actions">
@@ -98,7 +98,7 @@ export default function SituationReportModal({
               <h3>VICTORIAN BUSHFIRE EMERGENCY SITREP</h3>
             </div>
             <div className="doc-timestamp">
-              <small>TIMESTAMP (AEST):</small>
+              <small>TIMESTAMP (MELBOURNE):</small>
               <strong>{nowStr}</strong>
               {forecastMeta?.status && (
                 <small>
@@ -142,7 +142,7 @@ export default function SituationReportModal({
 
           {/* Incident Table driven dynamically by forecast GeoJSON */}
           <section className="doc-section">
-            <h4 className="doc-section-title">2. ACTIVE INCIDENT SECTORS & PERIMETERS</h4>
+            <h4 className="doc-section-title">2. MODELLED FORECAST SECTORS</h4>
             <table className="doc-table">
               <thead>
                 <tr>
@@ -216,7 +216,7 @@ export default function SituationReportModal({
           </section>
 
           <div className="doc-footer">
-            <small>CONFIDENTIAL & AUTHORIZED FOR CFA / SES / EMERGENCY COMMAND OPERATIONS ONLY</small>
+            <small>PROTOTYPE FORECAST ONLY. NOT AN OFFICIAL EMERGENCY WARNING.</small>
           </div>
         </div>
       </div>
