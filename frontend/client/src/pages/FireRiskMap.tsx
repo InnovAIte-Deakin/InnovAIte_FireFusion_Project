@@ -20,6 +20,7 @@ import Layout from "../components/Layout"
 
 // Import WebSocket connection dependency 
 import ReconnectingWebSocket from 'reconnecting-websocket'
+import { getForecastApiBaseUrl, getForecastWebSocketUrl } from '../apis/forecast-api'
 
 // Import Leaflet
 import { useEffect, useRef, useState, useCallback } from 'react'
@@ -231,7 +232,7 @@ export default function MapPage() {
       const acceptedAtStart = acceptedCountRef.current;
       setForecastLoading(true);
       try {
-        const response = await fetch('/api/bushfire-forecast');
+        const response = await fetch(`${getForecastApiBaseUrl()}/bushfire-forecast`);
         if (!response.ok) throw new Error(`HTTP error ${response.status}`);
         const data = await response.json();
         // A live update arrived while this request was running. It is newer, so keep it.
@@ -257,7 +258,7 @@ export default function MapPage() {
     loadGeoJSON();
 
     // WebSocket set up for live updates
-    const ws = new ReconnectingWebSocket('/api/ws');
+    const ws = new ReconnectingWebSocket(getForecastWebSocketUrl());
 
     ws.onopen = () => {
       setIsWsConnected(true);
