@@ -43,23 +43,51 @@ def validate_window(end, now):
         raise ValueError("Forecast source is not for the expected 12-hour window")
 
 
-def checked_array(values):
+def load_spatial_mask(path=None):
+    """Load an explicitly approved spatial footprint; default is strict full grid."""
+    if not path:
+        return np.ones(SHAPE[1:3], dtype=bool)
+    with open(path, encoding="ascii") as source:
+        lines = source.read().splitlines()
+    if len(lines) != SHAPE[1] or any(
+        len(line) != SHAPE[2] or set(line) - {"0", "1"} for line in lines
+    ):
+        raise ValueError("Invalid spatial mask dimensions or values")
+    return spatial_mask(np.array([[c == "1" for c in line] for line in lines]))
+
+
+def spatial_mask(mask=None):
+    if mask is None:
+        return np.ones(SHAPE[1:3], dtype=bool)
+    mask = np.asarray(mask)
+    if mask.dtype != np.bool_ or mask.shape != SHAPE[1:3] or not mask.any():
+        raise ValueError("Invalid model spatial mask")
+    return mask
+
+
+def checked_array(values, mask=None):
     array = np.asarray(values, dtype="<f4")
-    if array.shape != SHAPE or not np.isfinite(array).all():
+    if array.shape != SHAPE or np.isinf(array).any():
         raise ValueError("Invalid ConvLSTM input shape or non-finite values")
+    mask = spatial_mask(mask)
+    weather = array[..., :7]
+    if not np.isfinite(weather[:, mask]).all():
+        raise ValueError("Missing weather inside required spatial footprint")
+    if not np.isnan(weather[:, ~mask]).all():
+        raise ValueError("Weather outside spatial footprint must be masked")
     if not np.isin(array[..., 7], (0, 1)).all():
         raise ValueError("Fire labels must be explicitly 0 or 1")
     return array
 
 
-def encode(values):
-    return checked_array(values).tobytes(order="C")
+def encode(values, mask=None):
+    return checked_array(values, mask).tobytes(order="C")
 
 
-def decode(body):
+def decode(body, mask=None):
     if len(body) != BYTES:
         raise ValueError("Invalid ConvLSTM message length")
-    return checked_array(np.frombuffer(body, dtype="<f4").reshape(SHAPE))
+    return checked_array(np.frombuffer(body, dtype="<f4").reshape(SHAPE), mask)
 
 
 def assemble(rows, start, end, lats, lons):
@@ -94,7 +122,7 @@ def assemble(rows, start, end, lats, lons):
     return checked_array(values)
 
 
-def assemble_verified_source(coverage, detections, weather, start, end, lats, lons):
+def assemble_verified_source(coverage, detections, weather, start, end, lats, lons, mask=None):
     """Map raw FIRMS detections; confirmed coverage alone permits zero labels."""
     start, end = utc(start), utc(end)
     times = [start + timedelta(hours=12 * i) for i in range(SHAPE[0])]
@@ -129,16 +157,18 @@ def assemble_verified_source(coverage, detections, weather, start, end, lats, lo
             if 0 <= i < len(axis) and abs(axis[i] - value) <= 1e-5:
                 return i
         raise ValueError("Weather coordinate is not on the model grid (canonical coordinate required)")
-    values = np.empty(SHAPE, dtype="<f4")
+    mask = spatial_mask(mask)
+    values = np.full(SHAPE, np.nan, dtype="<f4")
     seen = np.zeros(SHAPE[:-1], dtype=bool)
     for stamp, lat, lon, *features in weather:
         t = slots.get(utc(stamp))
         r, c = weather_index(lats, lat), weather_index(lons, lon)
         if t is None or seen[t,r,c] or len(features) != 7 or any(v is None for v in features):
             raise ValueError("Missing, duplicate or misaligned weather observation")
-        values[t,r,c,:7] = features
+        if mask[r, c]:
+            values[t,r,c,:7] = features
         seen[t,r,c] = True
-    if not seen.all():
-        raise ValueError("Incomplete weather grid")
+    if not seen[:, mask].all():
+        raise ValueError("Incomplete weather grid inside required spatial footprint")
     values[...,7] = fire
-    return checked_array(values)
+    return checked_array(values, mask)

@@ -7,6 +7,7 @@ import numpy as np
 import torch
 from app.internal.services.model_service import ModelService
 from src.models.bushfire.scaler_bundle import load_scaler_bundle
+from shared.convlstm_transport import load_spatial_mask
 
 
 class ConvLSTMContractTests(unittest.TestCase):
@@ -43,6 +44,30 @@ class ConvLSTMContractTests(unittest.TestCase):
         result = service._prepare_input({"input_tensor": values}).cpu().numpy()
         np.testing.assert_allclose(result[0, ..., :7], 0, atol=1e-6)
         np.testing.assert_array_equal(result[0, ..., 7], values[..., 7])
+
+    def test_masked_weather_and_geojson(self):
+        service = self.service
+        path = Path(os.environ["CONVLSTM_GRID_AXES_PATH"]).with_name("convlstm_historical_2021_mask.txt")
+        historical_mask = load_spatial_mask(path)
+        self.assertEqual(int(historical_mask.sum()), 14257)
+        service._mask = historical_mask
+        values = np.full((142, 200), .99)
+        self.assertEqual(len(service._build_geojson(values).features), 14257)
+
+        service.INPUT_STEPS = 2
+        service.GRID_HEIGHT = service.GRID_WIDTH = 2
+        service._mask = np.array([[True, False], [False, True]])
+        values = np.zeros((2, 2, 2, 8), dtype=np.float32)
+        values[..., :7] = service.scaler.mean_
+        values[..., :7][:, ~service._mask] = np.nan
+        values[0, 0, 1, 7] = 1
+        result = service._prepare_input({"input_tensor": values}).cpu().numpy()
+        np.testing.assert_allclose(result[0, ..., :7], 0, atol=1e-6)
+        np.testing.assert_array_equal(result[0, ..., 7], values[..., 7])
+        values[0, 0, 0, 0] = np.nan
+        with self.assertRaises(ValueError):
+            service._prepare_input({"input_tensor": values})
+
 
 if __name__ == "__main__":
     unittest.main()

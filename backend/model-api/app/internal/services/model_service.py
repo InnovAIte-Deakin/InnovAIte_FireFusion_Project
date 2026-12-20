@@ -18,7 +18,7 @@ from ...models.geojson_model import (
     Geometry,
     Properties,
 )
-from shared.convlstm_transport import CONTENT_TYPE, decode, validate_window
+from shared.convlstm_transport import CONTENT_TYPE, decode, validate_window, load_spatial_mask
 from shared.tracing import start_consumer_span
 
 
@@ -31,6 +31,7 @@ class ModelService:
     def __init__(self, messaging: MessagingService):
         self.messaging = messaging
         self.device = torch.device("cpu")
+        self._mask = load_spatial_mask(os.getenv("CONVLSTM_SPATIAL_MASK_PATH"))
 
         model_path = Path(
             os.getenv(
@@ -138,8 +139,11 @@ class ModelService:
                 f"Expected {expected_shape}."
             )
 
-        if not np.isfinite(values).all():
-            raise ValueError("ConvLSTM input contains NaN or infinite values.")
+        mask = getattr(self, "_mask", np.ones(expected_shape[1:3], dtype=bool))
+        if np.isinf(values).any() or not np.isfinite(values[..., :7][:, mask]).all():
+            raise ValueError("ConvLSTM input contains invalid required weather values.")
+        if not np.isnan(values[..., :7][:, ~mask]).all():
+            raise ValueError("Weather outside spatial footprint must be masked.")
 
         # The first seven channels are weather features.
         # The eighth channel is the binary is_burning label.
@@ -152,6 +156,8 @@ class ModelService:
 
         weather = values[..., :7].reshape(-1, 7)
         weather = self.scaler.transform(weather)
+        # Original training fills unavailable weather only AFTER scaling.
+        weather[np.isnan(weather)] = 0.0
 
         values[..., :7] = weather.reshape(
             self.INPUT_STEPS,
@@ -200,7 +206,8 @@ class ModelService:
 
         features = []
 
-        rows, cols = np.where(probabilities > self.threshold)
+        mask = getattr(self, "_mask", np.ones(probabilities.shape, dtype=bool))
+        rows, cols = np.where((probabilities > self.threshold) & mask)
 
         for row, col in zip(rows, cols):
             west = float(min(lon_edges[col], lon_edges[col + 1]))
@@ -249,7 +256,7 @@ class ModelService:
                 if message.content_type != CONTENT_TYPE:
                     raise ValueError("Legacy or unverified forecast message")
                 validate_window(message.headers.get("window_end"), datetime.now(timezone.utc))
-                payload = {"input_tensor": decode(message.body)}
+                payload = {"input_tensor": decode(message.body, self._mask)}
 
                 input_tensor = self._prepare_input(payload)
 

@@ -45,6 +45,7 @@ services:
       OTEL_TRACES_ENABLED: ${OTEL_TRACES_ENABLED:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-tempo:4317}
       OTEL_SERVICE_NAME: model-api
+      CONVLSTM_SPATIAL_MASK_PATH: ${MODEL_CONVLSTM_SPATIAL_MASK_PATH:-}
 
   aggregator-api:
     profiles: ["default", "aggregator"]
@@ -67,6 +68,7 @@ services:
       OTEL_TRACES_ENABLED: ${OTEL_TRACES_ENABLED:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-tempo:4317}
       OTEL_SERVICE_NAME: aggregator-api
+      CONVLSTM_SPATIAL_MASK_PATH: ${AGGREGATOR_CONVLSTM_SPATIAL_MASK_PATH:-}
 
   relational-db:
     profiles: ["default", "aggregator"]

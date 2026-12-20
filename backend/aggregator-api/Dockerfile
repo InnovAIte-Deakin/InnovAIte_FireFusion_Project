@@ -12,6 +12,7 @@ COPY backend/aggregator-api/app /code/app
 COPY backend/shared /code/shared
 
 COPY ai-modelling/src/models/bushfire/checkpoints/convlstm_grid_axes.npz /code/models/
+COPY ai-modelling/src/models/bushfire/checkpoints/convlstm_historical_2021_mask.txt /code/models/
 
 RUN chown -R appuser:appuser /code
 

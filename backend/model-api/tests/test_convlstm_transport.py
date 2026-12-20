@@ -72,6 +72,28 @@ class TransportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 transport.assemble_verified_source(times, detections, [(*weather[0][:-1], None)] + weather[1:], self.start, self.end, lats, lons)
 
+    def test_explicit_spatial_mask_keeps_required_cells_strict(self):
+        with patch.object(transport, "SHAPE", (30, 2, 2, 8)), patch.object(transport, "BYTES", 30*2*2*8*4):
+            lats, lons = [-38., -37.], [144., 145.]
+            times = [self.start + timedelta(hours=12*t) for t in range(30)]
+            mask = np.array([[True, False], [False, True]])
+            weather = [(stamp, lats[r], lons[c], 20, 10, 0, 2, 3, 4, 21)
+                       for stamp in times for r, c in [(0, 0), (1, 1)]]
+            detections = [(times[0], -37.5, 145.5)]
+            grid = transport.assemble_verified_source(times, detections, weather, self.start, self.end, lats, lons, mask)
+            self.assertTrue(np.isnan(grid[..., :7][:, ~mask]).all())
+            self.assertEqual(grid[0, 0, 1, 7], 1)
+            np.testing.assert_array_equal(transport.decode(transport.encode(grid, mask), mask), grid)
+            with self.assertRaises(ValueError):
+                transport.encode(grid)
+            with self.assertRaises(ValueError):
+                transport.decode(transport.encode(grid, mask))
+            for invalid in (weather[:-1], [(*weather[0][:-1], None)] + weather[1:], weather + [weather[0]]):
+                with self.assertRaises(ValueError):
+                    transport.assemble_verified_source(times, detections, invalid, self.start, self.end, lats, lons, mask)
+            with self.assertRaises(ValueError):
+                transport.assemble_verified_source(times[:-1], detections, weather, self.start, self.end, lats, lons, mask)
+
     def test_postgres_real_coordinate_precision(self):
         # The local legacy schema stores coordinates as float32. The query
         # casts them to float64 before transmission to avoid decimal text

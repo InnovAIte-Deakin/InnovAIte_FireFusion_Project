@@ -25,6 +25,7 @@ COPY ai-modelling/src/models/bushfire/*.py ./src/models/bushfire/
 COPY ai-modelling/src/models/bushfire/checkpoints/convlstm_forecaster.pth ./models/bushfire/
 COPY ai-modelling/src/models/bushfire/checkpoints/convlstm_scaler.json ./models/bushfire/
 COPY ai-modelling/src/models/bushfire/checkpoints/convlstm_grid_axes.npz ./models/bushfire/
+COPY ai-modelling/src/models/bushfire/checkpoints/convlstm_historical_2021_mask.txt ./models/bushfire/
 
 ENV PYTHONPATH="/app"
 ENV CONVLSTM_MODEL_PATH="/app/models/bushfire/convlstm_forecaster.pth"
