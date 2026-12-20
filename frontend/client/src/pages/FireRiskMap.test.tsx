@@ -296,7 +296,7 @@ describe('Fire Risk Map: WebSocket updates (same meta shape as REST)', () => {
     render(<FireRiskMap />)
     await waitFor(() => expect(badge()).toHaveAttribute('data-status', 'live'))
     act(() => {
-      sockets[0].onmessage?.({ data: JSON.stringify(forecast(staleMeta())) })
+      sockets[0].onmessage?.({ data: JSON.stringify(forecast({ ...staleMeta(), generated_at: liveMeta().generated_at })) })
     })
     await waitFor(() => expect(badge()).toHaveAttribute('data-status', 'stale'))
   })

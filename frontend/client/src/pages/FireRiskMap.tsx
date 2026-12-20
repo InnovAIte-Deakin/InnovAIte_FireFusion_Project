@@ -20,6 +20,7 @@ import Layout from "../components/Layout"
 
 // Import WebSocket connection dependency 
 import ReconnectingWebSocket from 'reconnecting-websocket'
+import { getForecastApiBaseUrl, getForecastWebSocketUrl } from '../apis/forecast-api'
 
 // Import Leaflet
 import { useEffect, useRef, useState, useCallback } from 'react'
@@ -210,6 +211,10 @@ export default function MapPage() {
     const baseTile = L.tileLayer(BASEMAP_TILES.street.url, BASEMAP_TILES.street.options).addTo(map);
     baseTileRef.current = baseTile;
 
+    // Compare backend generation timestamps, not arrival order or the browser clock.
+    let latestGeneratedAt: number | null = null;
+    let active = true;
+
     // Accepts a forecast from the backend (REST or WebSocket) and records its freshness.
     const acceptForecast = (data: any) => {
       if (!isForecastCollection(data)) {
@@ -217,6 +222,11 @@ export default function MapPage() {
       }
       const meta: ForecastMeta | null =
         data.meta && typeof data.meta === 'object' ? data.meta : null;
+      const generatedAt = typeof meta?.generated_at === 'string' ? Date.parse(meta.generated_at) : NaN;
+      if (Number.isFinite(generatedAt)) {
+        if (latestGeneratedAt !== null && generatedAt < latestGeneratedAt) return;
+        latestGeneratedAt = generatedAt;
+      }
       acceptedCountRef.current += 1;
       setGeoData(data);
       setSelectedZone(null);
@@ -231,15 +241,15 @@ export default function MapPage() {
       const acceptedAtStart = acceptedCountRef.current;
       setForecastLoading(true);
       try {
-        const response = await fetch('/api/bushfire-forecast');
+        const response = await fetch(`${getForecastApiBaseUrl()}/bushfire-forecast`);
         if (!response.ok) throw new Error(`HTTP error ${response.status}`);
         const data = await response.json();
         // A live update arrived while this request was running. It is newer, so keep it.
-        if (acceptedCountRef.current !== acceptedAtStart) return;
+        if (!active || acceptedCountRef.current !== acceptedAtStart) return;
         acceptForecast(data);
       } catch (error) {
         // Same rule for failures: an older failed request must not wipe a newer forecast.
-        if (acceptedCountRef.current !== acceptedAtStart) return;
+        if (!active || acceptedCountRef.current !== acceptedAtStart) return;
         console.warn('Forecast request failed:', error);
         // No example areas are drawn. The map is empty and the badge says it is unavailable.
         setGeoData(EMPTY_FORECAST);
@@ -249,7 +259,7 @@ export default function MapPage() {
         setReceivedAt(null);
         setSelectedZone(null);
       } finally {
-        setForecastLoading(false);
+        if (active) setForecastLoading(false);
       }
     };
 
@@ -257,14 +267,15 @@ export default function MapPage() {
     loadGeoJSON();
 
     // WebSocket set up for live updates
-    const ws = new ReconnectingWebSocket('/api/ws');
+    const ws = new ReconnectingWebSocket(getForecastWebSocketUrl());
 
     ws.onopen = () => {
-      setIsWsConnected(true);
+      if (active) setIsWsConnected(true);
     };
 
     ws.onmessage = (event) => {
       try {
+        if (!active) return;
         const data = JSON.parse(event.data);
         acceptForecast(data);
       } catch (error) {
@@ -274,14 +285,15 @@ export default function MapPage() {
 
     ws.onerror = (err) => {
       console.warn('WebSocket reconnecting:', err);
-      setIsWsConnected(false);
+      if (active) setIsWsConnected(false);
     };
 
     ws.onclose = () => {
-      setIsWsConnected(false);
+      if (active) setIsWsConnected(false);
     };
 
     return () => {
+      active = false;
       ws.close();
       map.remove();
     };
