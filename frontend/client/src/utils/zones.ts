@@ -53,3 +53,20 @@ export const RISK_LABELS: Record<number, string> = {
   4: 'Level 4: Low',
   5: 'Level 5: Very Low',
 }
+
+export function isForecastCollection(data: any): boolean {
+  if (!data || data.type !== 'FeatureCollection' || !Array.isArray(data.features)) return false;
+  if (data.meta != null && (typeof data.meta !== 'object' || Array.isArray(data.meta))) return false;
+  return data.features.every((f: any) => {
+    const risk = f?.properties?.risk_factor;
+    const probability = f?.properties?.fire_probability;
+    const rings = f?.geometry?.coordinates;
+    return f?.type === 'Feature' && Number.isInteger(risk) && risk >= 1 && risk <= 5 &&
+      (probability == null || (Number.isFinite(probability) && probability >= 0 && probability <= 1)) &&
+      f.geometry?.type === 'Polygon' && Array.isArray(rings) && rings.length > 0 &&
+      rings.every((ring: any) => Array.isArray(ring) && ring.length >= 4 &&
+        ring.every((p: any) => Array.isArray(p) && p.length === 2 &&
+          Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) &&
+        ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]);
+  });
+}

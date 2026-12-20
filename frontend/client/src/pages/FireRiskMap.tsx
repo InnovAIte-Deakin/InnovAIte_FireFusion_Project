@@ -11,7 +11,7 @@ import ForecastTimeline from '../components/MapPage/ForecastTimeline'
 import SituationReportModal from '../components/MapPage/SituationReportModal'
 import ForecastStatusBadge from '../components/MapPage/ForecastStatusBadge'
 import { ageSecondsNow, formatAge, getForecastStatus } from '../utils/forecastStatus'
-import { getFeatures, getRisk, getZoneCenter } from '../utils/zones'
+import { getFeatures, getRisk, getZoneCenter, isForecastCollection } from '../utils/zones'
 import type { ForecastZone } from '../utils/zones'
 import type { ForecastMeta } from '../utils/forecastStatus'
 
@@ -212,13 +212,14 @@ export default function MapPage() {
 
     // Accepts a forecast from the backend (REST or WebSocket) and records its freshness.
     const acceptForecast = (data: any) => {
-      if (!data || !Array.isArray(data.features)) {
+      if (!isForecastCollection(data)) {
         throw new Error('Forecast is not a FeatureCollection');
       }
       const meta: ForecastMeta | null =
         data.meta && typeof data.meta === 'object' ? data.meta : null;
       acceptedCountRef.current += 1;
       setGeoData(data);
+      setSelectedZone(null);
       setForecastMeta(meta);
       setForecastEmpty(data.features.length === 0);
       setForecastFailed(false);
@@ -333,7 +334,7 @@ export default function MapPage() {
 
         {/* 2. Critical Alert Banner */}
         <CriticalAlertBanner
-          extremeZonesCount={extremeZones.length}
+          extremeZonesCount={forecastStatus === 'live' ? extremeZones.length : 0}
           onFocusCritical={() => {
             if (primaryExtremeZone) {
               setSelectedZone(primaryExtremeZone);

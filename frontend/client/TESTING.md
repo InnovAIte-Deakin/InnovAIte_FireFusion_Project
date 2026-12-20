@@ -7,8 +7,9 @@ live, stale, unavailable, unverified and loading states are shown correctly.
 
 From the frontend/client folder:
 
-    npm install
+    npm ci
     npm test
+    npm run build
 
 Tools: vitest, jsdom and Testing Library. No real backend is needed, because the tests
 fake the forecast request and the WebSocket.
@@ -35,8 +36,7 @@ Extra states that only the frontend knows about:
 ## Things to know
 
 - The frontend has no stale limit of its own. It uses `stale_after_seconds` from the backend.
-  The backend value (default 900 seconds) is a placeholder until the real forecast cadence
-  is agreed, so nothing in the frontend or the tests depends on a particular number.
+  The backend default is 46800 seconds (13 hours), following PR #300. Tests use configurable thresholds.
 - Age is worked out from `age_seconds` plus the time since the forecast arrived. The
   frontend never compares `generated_at` with the browser clock.
 - Missing `meta`: the backend doc says old responses without `meta` can be treated as live.
@@ -49,8 +49,7 @@ Extra states that only the frontend knows about:
   forecasts are not sent by the backend, so they are shown as "Not available" (layers menu, zone
   details, timeline and report). The tests search the whole page for the old made-up content
   (named parks, 45 km/h, 42 degrees, shelter names and so on) and fail if any comes back.
-- The critical alert banner counts the real Level 1 zones, and is hidden when there are none or
-  when there is no forecast.
+- The critical alert banner counts the real Level 1 zones, and is hidden unless the forecast is live.
 
 ## Where the tests are
 
@@ -61,4 +60,4 @@ Extra states that only the frontend knows about:
 
 ## Latest result
 
-91 tests passing (npm test).
+Fresh CI validation required after review corrections.
