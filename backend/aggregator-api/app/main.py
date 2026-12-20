@@ -10,6 +10,8 @@ from .internal.services.aggregator_service import AggregatorService
 from .internal.services.messaging_service import MessagingService
 
 
+import utils.transport
+import utils.session
 # Manage application-level resources that must be created during startup
 # and cleaned up during shutdown.
 @asynccontextmanager

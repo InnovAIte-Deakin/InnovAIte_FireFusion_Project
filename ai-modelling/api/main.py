@@ -13,6 +13,8 @@ from api.model_loader import load_models
 from api.routers import health, predict
 
 
+import utils.transport
+import utils.session
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     load_models()
