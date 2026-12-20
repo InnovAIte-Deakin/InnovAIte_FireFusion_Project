@@ -32,7 +32,9 @@ def expected_window(now):
     now = utc(now)
     # Allow one hour for the completed 12-hour bucket to become available.
     cutoff = now - timedelta(hours=1)
-    end = cutoff.replace(hour=(cutoff.hour // 12) * 12, minute=0, second=0, microsecond=0)
+    # Training timestamps are interval starts. Select the last fully
+    # elapsed 12-hour interval, not the interval that has just started.
+    end = cutoff.replace(hour=(cutoff.hour // 12) * 12, minute=0, second=0, microsecond=0) - timedelta(hours=12)
     return end - timedelta(hours=12 * 29), end
 
 

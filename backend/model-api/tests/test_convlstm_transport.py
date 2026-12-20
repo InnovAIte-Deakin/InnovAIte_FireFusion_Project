@@ -13,7 +13,7 @@ class TransportTests(unittest.TestCase):
         self.start = self.end - timedelta(hours=348)
 
     def test_window_and_stale(self):
-        now = self.end + timedelta(hours=1)
+        now = self.end + timedelta(hours=13)
         self.assertEqual(transport.expected_window(now), (self.start, self.end))
         transport.validate_window(self.end, now)
         for stale in (self.end - timedelta(hours=12), self.end + timedelta(hours=12), self.end.replace(tzinfo=None)):

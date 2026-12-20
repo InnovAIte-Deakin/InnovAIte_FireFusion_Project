@@ -255,20 +255,22 @@ class AggregatorRepository:
                     raise ValueError("Verified incident reference is missing or not an active FIRMS record")
                 detections = [row[:3] for row in incident_rows]
                 await cursor.execute("""
-                    SELECT tr.datetime_record::timestamptz,
-                           wo.original_latitude::double precision, wo.original_longitude::double precision,
-                           wo.era5land_temperature_2m_c,
-                           wo.era5_dewpoint_temperature_2m_c,
-                           wo.era5_total_precipitation,
-                           wo.era5_u_component_of_wind_10m,
-                           wo.era5_v_component_of_wind_10m,
-                           wo.era5land_surface_solar_radiation_downwards,
-                           wo.era5land_skin_temperature_c
+                    SELECT date_bin(interval '12 hours', tr.datetime_record::timestamptz,
+                                    TIMESTAMPTZ '1970-01-01 00:00:00+00'),
+                           wo.original_latitude::double precision,
+                           wo.original_longitude::double precision,
+                           AVG(wo.era5land_temperature_2m_c),
+                           AVG(wo.era5_dewpoint_temperature_2m_c),
+                           AVG(wo.era5_total_precipitation),
+                           AVG(wo.era5_u_component_of_wind_10m),
+                           AVG(wo.era5_v_component_of_wind_10m),
+                           AVG(wo.era5land_surface_solar_radiation_downwards),
+                           AVG(wo.era5land_skin_temperature_c)
                     FROM weather_observation wo
                     JOIN time_registry tr ON wo.time_id = tr.time_id
-                    WHERE tr.datetime_record::timestamptz BETWEEN %s AND %s
+                    WHERE tr.datetime_record::timestamptz >= %s
+                      AND tr.datetime_record::timestamptz < %s + interval '12 hours'
                       AND tr.datetime_record::timestamptz = date_trunc('hour', tr.datetime_record::timestamptz)
-                      AND EXTRACT(HOUR FROM tr.datetime_record::timestamptz) IN (0, 12)
                       AND (wo.era5land_temperature_2m_c IS NOT NULL
                            OR wo.era5_dewpoint_temperature_2m_c IS NOT NULL
                            OR wo.era5_total_precipitation IS NOT NULL
@@ -276,6 +278,16 @@ class AggregatorRepository:
                            OR wo.era5_v_component_of_wind_10m IS NOT NULL
                            OR wo.era5land_surface_solar_radiation_downwards IS NOT NULL
                            OR wo.era5land_skin_temperature_c IS NOT NULL)
+                    GROUP BY 1, 2, 3
+                    HAVING COUNT(*) = 12
+                       AND COUNT(DISTINCT tr.datetime_record::timestamptz) = 12
+                       AND COUNT(wo.era5land_temperature_2m_c) = 12
+                       AND COUNT(wo.era5_dewpoint_temperature_2m_c) = 12
+                       AND COUNT(wo.era5_total_precipitation) = 12
+                       AND COUNT(wo.era5_u_component_of_wind_10m) = 12
+                       AND COUNT(wo.era5_v_component_of_wind_10m) = 12
+                       AND COUNT(wo.era5land_surface_solar_radiation_downwards) = 12
+                       AND COUNT(wo.era5land_skin_temperature_c) = 12
                     LIMIT 852001
                 """, (start, end))
                 return coverage, detections, await cursor.fetchall()

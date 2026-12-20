@@ -10,6 +10,11 @@ The Aggregator reads weather and actual FIRMS coordinates from existing DE
 tables. It uses the model axes rather than DE location IDs, and assigns zero
 only in buckets whose FIRMS coverage is verified. Missing weather, duplicate
 cells, missing coverage and invalid incident references prevent publication.
+The training extraction averages twelve hourly ERA5/ERA5-Land values for
+each interval; the repository requires all twelve unique hourly rows and
+all seven values before calculating their arithmetic means. Bucket labels
+are the start of completed UTC intervals, with the one-hour allowance.
+Spatial aggregation and weather units must match the training source.
 The notification listener also polls every five minutes to recover missed
 notifications and avoids republishing the same window within a process.
 The legacy fire-risk-inputs endpoint is diagnostic only; it does not assert

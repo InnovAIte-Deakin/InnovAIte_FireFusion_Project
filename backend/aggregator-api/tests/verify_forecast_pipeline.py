@@ -46,35 +46,45 @@ async def main():
                     """)
                     await cur.execute("""
                         CREATE TEMP TABLE fixture_time AS
-                        SELECT 10000000 + i AS id, %s::timestamptz + i*interval '12 hours' AS stamp
-                        FROM generate_series(0,29) i
+                        SELECT 10000000 + i AS id, %s::timestamptz + i*interval '1 hour' AS stamp
+                        FROM generate_series(0,359) i
                     """, (start,))
                     await cur.execute("""
                         INSERT INTO time_registry(time_id,datetime_record)
                         SELECT id,stamp FROM fixture_time
                     """)
+                    # Generate 10.2 million hourly fixture rows lazily in SQL
+                    # rather than physically writing them to the disposable DB.
+                    # The repository still executes its real hourly aggregation.
                     await cur.execute("""
-                        INSERT INTO weather_observation
-                         (weather_id,location_id,time_id,original_latitude,original_longitude,
-                          era5land_temperature_2m_c,era5_dewpoint_temperature_2m_c,
-                          era5_total_precipitation,era5_u_component_of_wind_10m,
-                          era5_v_component_of_wind_10m,era5land_surface_solar_radiation_downwards,
-                          era5land_skin_temperature_c)
-                        SELECT 10000000+row_number() over (),g.id,t.id,g.lat,g.lon,20,10,0,2,3,100,21
-                        FROM fixture_grid g CROSS JOIN fixture_time t
+                        ALTER TABLE weather_observation RENAME TO weather_observation_ci_original;
+                        CREATE VIEW weather_observation AS
+                        SELECT g.location_id, t.time_id,
+                               g.grid_latitude AS original_latitude,
+                               g.grid_longitude AS original_longitude,
+                               20 + (t.time_id-10000000)%12 AS era5land_temperature_2m_c,
+                               10::float8 AS era5_dewpoint_temperature_2m_c,
+                               0::float8 AS era5_total_precipitation,
+                               2::float8 AS era5_u_component_of_wind_10m,
+                               3::float8 AS era5_v_component_of_wind_10m,
+                               100::float8 AS era5land_surface_solar_radiation_downwards,
+                               21::float8 AS era5land_skin_temperature_c
+                        FROM location_registry g CROSS JOIN time_registry t
+                        WHERE g.location_id > 10000000
+                          AND t.time_id BETWEEN 10000000 AND 10000359
                     """)
                     # The proposed evidence contract is supplied only here, on CI.
                     await cur.execute("""
                         CREATE TABLE forecast_verified_firms_coverage(bucket_at timestamptz PRIMARY KEY);
                         CREATE TABLE forecast_verified_firms_incidents(bucket_at timestamptz, incident_id integer);
-                        INSERT INTO forecast_verified_firms_coverage SELECT stamp FROM fixture_time;
+                        INSERT INTO forecast_verified_firms_coverage SELECT stamp FROM fixture_time WHERE (id-10000000)%12=0;
                         INSERT INTO fire_incident_record
                             (incident_id,location_id,time_id,original_latitude,original_longitude,record_type,source)
                         SELECT 10000001,g.id,t.id,g.lat+0.01,g.lon+0.01,'ACTIVE','NASA_FIRMS'
                         FROM fixture_grid g CROSS JOIN fixture_time t
-                        WHERE g.grid_row=50 AND g.grid_col=50 AND t.id=10000029;
+                        WHERE g.grid_row=50 AND g.grid_col=50 AND t.id=10000348;
                         INSERT INTO forecast_verified_firms_incidents
-                        SELECT stamp,10000001 FROM fixture_time WHERE id=10000029;
+                        SELECT stamp,10000001 FROM fixture_time WHERE id=10000348;
                         NOTIFY fire_events_channel, 'isolated forecast fixture';
                     """)
                 await conn.commit()
@@ -82,6 +92,8 @@ async def main():
             coverage, detections, weather = await AggregatorRepository().get_verified_forecast_data(start, end)
             tensor = await asyncio.to_thread(assemble_verified_source, coverage, detections, weather, start, end, lats, lons)
             assert tensor.shape == (30, 142, 200, 8)
+            np.testing.assert_allclose(tensor[..., 0], 25.5)
+            assert tensor[..., 7].sum() == 1
             del tensor, weather
             print("Database input validated; waiting for actual model output", flush=True)
             received = json.loads(await asyncio.wait_for(ws.recv(), timeout=720))
@@ -103,8 +115,9 @@ async def main():
                     await cur.execute("""
                         DROP TABLE forecast_verified_firms_incidents, forecast_verified_firms_coverage;
                         DELETE FROM fire_incident_record WHERE incident_id=10000001;
-                        DELETE FROM weather_observation WHERE weather_id>10000000;
-                        DELETE FROM time_registry WHERE time_id BETWEEN 10000000 AND 10000029;
+                        DROP VIEW weather_observation;
+                        ALTER TABLE weather_observation_ci_original RENAME TO weather_observation;
+                        DELETE FROM time_registry WHERE time_id BETWEEN 10000000 AND 10000359;
                         DELETE FROM location_registry WHERE location_id>10000000;
                     """)
                 await conn.commit()
