@@ -501,3 +501,45 @@ describe('Fire Risk Map: a live update that arrives while a request is running',
     expect(polygons()).toHaveLength(3)
   })
 })
+
+describe('Forecast validation regression', () => {
+  const invalid = [
+    { ...forecast(liveMeta()), type: 'invalid' },
+    forecast(liveMeta(), [9]),
+    { ...forecast(liveMeta()), features: [{ ...feature(1, 142), geometry: { type: 'Polygon', coordinates: [[[142, -37]]] } }] },
+    forecast({ ...liveMeta(), age_seconds: -1 }),
+    forecast({ ...liveMeta(), generated_at: 'invalid' }),
+    forecast({ ...liveMeta(), message: {} }),
+  ];
+  it.each(invalid.map((value, index) => [index, value] as const))('rejects malformed REST forecast %s', async (_, value) => {
+    mockFetch(() => jsonResponse(value));
+    render(<FireRiskMap />);
+    await waitFor(() => expect(badge()).toHaveAttribute('data-status', 'unavailable'));
+    expect(polygons()).toHaveLength(0);
+  });
+  it('keeps valid data when malformed WebSocket forecasts arrive', async () => {
+    mockFetch(() => jsonResponse(forecast(liveMeta(), [1])));
+    render(<FireRiskMap />);
+    await waitFor(() => expect(polygons()).toHaveLength(1));
+    act(() => {
+      for (const value of invalid) sockets[0].onmessage?.({ data: JSON.stringify(value) });
+    });
+    expect(polygons()).toHaveLength(1);
+    expect(badge()).toHaveAttribute('data-status', 'live');
+  });
+  it('suppresses critical alerts for stale forecasts', async () => {
+    mockFetch(() => jsonResponse(forecast(staleMeta(), [1])));
+    render(<FireRiskMap />);
+    await waitFor(() => expect(badge()).toHaveAttribute('data-status', 'stale'));
+    expect(document.querySelector('.critical-alert-banner')).toBeNull();
+  });
+  it('clears selected zone on a replacement forecast', async () => {
+    mockFetch(() => jsonResponse(forecast(liveMeta(), [1])));
+    render(<FireRiskMap />);
+    await waitFor(() => expect(polygons()).toHaveLength(1));
+    fireEvent.click(polygons()[0]);
+    act(() => sockets[0].onmessage?.({ data: JSON.stringify(forecast(liveMeta(), [3])) }));
+    await waitFor(() => expect(polygons()[0].getAttribute('stroke')).toBe('#ffd043'));
+    expect(document.querySelector('.critical-alert-banner')).toBeNull();
+  });
+});

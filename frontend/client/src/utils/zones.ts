@@ -57,6 +57,15 @@ export const RISK_LABELS: Record<number, string> = {
 export function isForecastCollection(data: any): boolean {
   if (!data || data.type !== 'FeatureCollection' || !Array.isArray(data.features)) return false;
   if (data.meta != null && (typeof data.meta !== 'object' || Array.isArray(data.meta))) return false;
+  const meta = data.meta;
+  if (meta) {
+    if (meta.status != null && typeof meta.status !== 'string') return false;
+    if (meta.generated_at != null && (typeof meta.generated_at !== 'string' || !Number.isFinite(Date.parse(meta.generated_at)))) return false;
+    if (meta.age_seconds != null && (!Number.isFinite(meta.age_seconds) || meta.age_seconds < 0)) return false;
+    if (meta.stale_after_seconds != null && (!Number.isFinite(meta.stale_after_seconds) || meta.stale_after_seconds <= 0)) return false;
+    if (meta.message != null && typeof meta.message !== 'string') return false;
+    if (meta.status === 'unavailable' && data.features.length !== 0) return false;
+  }
   return data.features.every((f: any) => {
     const risk = f?.properties?.risk_factor;
     const probability = f?.properties?.fire_probability;
