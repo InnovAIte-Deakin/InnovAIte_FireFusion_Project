@@ -67,6 +67,12 @@ spec:
                   name: firefusion-runtime-secrets
                   key: DB_URL
 
+            - name: AGGREGATOR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: firefusion-runtime-secrets
+                  key: API_KEY
+
             - name: PYTHONUNBUFFERED
               valueFrom:
                 configMapKeyRef:
