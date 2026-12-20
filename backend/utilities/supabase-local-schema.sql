@@ -113,6 +113,38 @@ CREATE TABLE IF NOT EXISTS public.fire_incident_record (
         FOREIGN KEY (time_id) REFERENCES public.time_registry(time_id)
 );
 
+-- The local legacy schema and seed run before this file. CREATE TABLE IF
+-- NOT EXISTS does not update an existing table. Preserve legacy rows and
+-- leave unknown provenance and weather values NULL.
+ALTER TABLE public.location_registry
+    ADD COLUMN IF NOT EXISTS grid_row integer,
+    ADD COLUMN IF NOT EXISTS grid_col integer;
+ALTER TABLE public.weather_observation
+    ADD COLUMN IF NOT EXISTS era5land_temperature_2m_c double precision,
+    ADD COLUMN IF NOT EXISTS era5_dewpoint_temperature_2m_c double precision,
+    ADD COLUMN IF NOT EXISTS era5_total_precipitation double precision,
+    ADD COLUMN IF NOT EXISTS era5_u_component_of_wind_10m double precision,
+    ADD COLUMN IF NOT EXISTS era5_v_component_of_wind_10m double precision,
+    ADD COLUMN IF NOT EXISTS era5land_surface_solar_radiation_downwards double precision,
+    ADD COLUMN IF NOT EXISTS era5land_skin_temperature_c double precision;
+ALTER TABLE public.fire_incident_record
+    ADD COLUMN IF NOT EXISTS record_type character varying,
+    ADD COLUMN IF NOT EXISTS source character varying,
+    ADD COLUMN IF NOT EXISTS satellite character varying,
+    ADD COLUMN IF NOT EXISTS instrument character varying,
+    ADD COLUMN IF NOT EXISTS acq_date date,
+    ADD COLUMN IF NOT EXISTS acq_time character varying,
+    ADD COLUMN IF NOT EXISTS brightness_ti4 double precision,
+    ADD COLUMN IF NOT EXISTS brightness_ti5 double precision,
+    ADD COLUMN IF NOT EXISTS frp double precision,
+    ADD COLUMN IF NOT EXISTS scan double precision,
+    ADD COLUMN IF NOT EXISTS track double precision,
+    ADD COLUMN IF NOT EXISTS confidence character varying,
+    ADD COLUMN IF NOT EXISTS daynight character,
+    ADD COLUMN IF NOT EXISTS version character varying,
+    ADD COLUMN IF NOT EXISTS ingested_at timestamp with time zone;
+ALTER TABLE public.fire_incident_record ALTER COLUMN ingested_at SET DEFAULT now();
+
 -- 5. Fire occurrences
 CREATE TABLE IF NOT EXISTS public.fire_occurrence (
     event_id bigint NOT NULL DEFAULT nextval('public.fire_occurrence_event_id_seq'),

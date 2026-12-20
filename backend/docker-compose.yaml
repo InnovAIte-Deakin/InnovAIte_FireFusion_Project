@@ -50,8 +50,8 @@ services:
     profiles: ["default", "aggregator"]
     image: firefusion/aggregator-api
     build:
-      context: .
-      dockerfile: aggregator-api/Dockerfile
+      context: ..
+      dockerfile: backend/aggregator-api/Dockerfile
     ports:
       - "8082:8080"
     depends_on:
@@ -95,6 +95,8 @@ services:
   broker:
     profiles: ["default", "aggregator", "firefusion"]
     image: rabbitmq:4.3-rc-management
+    volumes:
+      - ./utilities/rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/90-forecast.conf:ro
     ports:
       - "5672:5672"
       - "15672:15672"

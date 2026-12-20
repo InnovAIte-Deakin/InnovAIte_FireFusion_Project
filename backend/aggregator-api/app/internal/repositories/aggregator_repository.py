@@ -54,6 +54,7 @@ RECENT_FIRE_INCIDENTS_V2_SQL = """
         ON fir.time_id = tr.time_id
 
     WHERE tr.datetime_record >= NOW() - make_interval(days => %s)
+      AND fir.record_type IS NOT NULL AND fir.source IS NOT NULL
 
     ORDER BY tr.datetime_record DESC
 """
@@ -241,3 +242,26 @@ class AggregatorRepository:
                     )
                     for row in rows
                 ]
+    async def get_verified_forecast_rows(self, start, end):
+        """Read only an explicitly verified DE projection; do not infer coverage.
+
+        The view is a proposed cross-stream contract, not part of the current
+        Supabase schema. Absence must prevent a new forecast.
+        """
+        async with await AsyncConnection.connect(self.db_url) as connection:
+            async with connection.cursor() as cursor:
+                await cursor.execute("""
+                    SELECT observation_at, grid_row, grid_col,
+                           grid_latitude, grid_longitude,
+                           era5land_temperature_2m_c,
+                           era5_dewpoint_temperature_2m_c,
+                           era5_total_precipitation,
+                           era5_u_component_of_wind_10m,
+                           era5_v_component_of_wind_10m,
+                           era5land_surface_solar_radiation_downwards,
+                           era5land_skin_temperature_c, is_burning
+                    FROM forecast_verified_convlstm_input
+                    WHERE observation_at BETWEEN %s AND %s
+                    LIMIT 852001
+                """, (start, end))
+                return await cursor.fetchall()

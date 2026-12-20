@@ -4,7 +4,6 @@ aio_pika
 python-dotenv
 redis
 psycopg[binary]
-psycopg-pool
 prometheus-fastapi-instrumentator
 psycopg-pool
 opentelemetry-api

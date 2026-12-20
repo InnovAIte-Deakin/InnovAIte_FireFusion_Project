@@ -116,6 +116,42 @@ jobs:
         run: |
           docker compose exec -T model-api python - < model-api/tests/test_convlstm_output_contract.py
           python3 firefusion-api/test_request_builder_contract.py
+          docker compose exec -T model-api python - < model-api/tests/test_convlstm_transport.py
+
+      - name: Verify trained ConvLSTM checkpoint with synthetic input
+        timeout-minutes: 15
+        working-directory: backend
+        run: |
+          docker compose exec -T model-api python - <<'PYTEST'
+          import numpy as np
+          import torch
+          from app.internal.services.model_service import ModelService
+          from shared.convlstm_transport import SHAPE
+          torch.set_num_threads(2)
+          model = ModelService(None)
+          raw = np.zeros(SHAPE, dtype=np.float32)
+          raw[..., :7] = model.scaler.mean_
+          with torch.inference_mode():
+              prediction = model.model.predict(model._prepare_input({"input_tensor": raw}))
+          prediction = np.asarray(prediction.cpu())
+          assert prediction.shape == (1, 1, 142, 200, 1), prediction.shape
+          model._build_geojson(prediction[0, 0, :, :, 0])
+          print("Actual checkpoint passed synthetic CPU inference (not live data)")
+          PYTEST
+
+      - name: Verify local data engineering schema and authenticated endpoints
+        working-directory: backend
+        run: |
+          docker compose exec -T relational-db psql -v ON_ERROR_STOP=1 -U postgres -d postgres <<'SQL'
+          SELECT grid_row, grid_col FROM location_registry LIMIT 0;
+          SELECT era5land_temperature_2m_c, era5_dewpoint_temperature_2m_c,
+                 era5_total_precipitation, era5_u_component_of_wind_10m,
+                 era5_v_component_of_wind_10m, era5land_surface_solar_radiation_downwards,
+                 era5land_skin_temperature_c FROM weather_observation LIMIT 0;
+          SELECT record_type, source, satellite, brightness_ti4, frp FROM fire_incident_record LIMIT 0;
+          SQL
+          curl -fsS -H 'X-API-Key: local-development-key' http://localhost:8082/internal/data/fire-incidents
+          curl -fsS -H 'X-API-Key: local-development-key' http://localhost:8082/internal/data/fire-risk-inputs
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -220,7 +256,7 @@ jobs:
             dockerfile: ./backend/firefusion-api/Dockerfile
 
           - service: aggregator-api
-            context: ./backend
+            context: .
             dockerfile: ./backend/aggregator-api/Dockerfile
 
           - service: model-api

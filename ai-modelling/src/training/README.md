@@ -3,9 +3,8 @@
 This folder contains the training pipelines used for the FireFusion AI modelling system.
 
 The module includes:
-- Bushfire classification training pipelines
+- Bushfire fire-occurrence prediction (ConvLSTM, per-cell fire probability)
 - Environmental forecasting model training
-- Spatiotemporal ConvLSTM forecasting
 - Transformer fine-tuning for misinformation detection
 - Time-series preprocessing and evaluation workflows
 - Model checkpoint and scaler generation
@@ -21,59 +20,12 @@ The training scripts are designed for:
 
 | File / Folder | Purpose |
 |---|---|
-| `tcn_classifier_train.py` | Training pipeline for TCN-based bushfire classification |
 | `deberta_train.py` | Fine-tuning pipeline for DeBERTa misinformation detection |
 | `ts_convlstm_forecaster_train.py` | ConvLSTM spatiotemporal forecasting training pipeline |
+| `tune_convlstm.py` | Uses Optuna to tune hyperparameters for the baseline ConvLSTM bushfire fire-occurrence prediction model (without attention, BiLSTM or BiConvLSTM). |
+| `LSTM/` | Contains `ts_forecaster_train.py`, the multivariate LSTM training pipeline for forecasting environmental variables using 60 input timesteps and a 2-timestep prediction horizon. |
 
-# 1. TCN Bushfire Classification
-
-## File
-```text
-tcn_classifier_train.py
-```
-
-This training pipeline builds a Temporal Convolutional Network (TCN) classifier for bushfire prediction using:
-- ERA5-Land environmental data
-- satellite fire detections
-- spatiotemporal grid alignment
-
-The workflow:
-1. loads environmental datasets
-2. spatially joins fire detections to grid cells
-3. creates labelled training sequences
-4. performs time-based train/validation/test splitting
-5. trains a TCN classifier
-6. evaluates fire prediction performance
-7. saves trained checkpoints and scalers
-
-## Key Features
-
-### Time-Based Splitting
-The pipeline prevents temporal leakage using fixed chronological splits:
-- train
-- validation
-- test
-
-### Spatial Joining
-Fire detections are mapped onto:
-- ERA5 5 km grid cells
-- shared timestamps
-
-### Sequence Generation
-Sliding windows are generated dynamically for:
-- temporal classification
-- fire probability prediction
-
-### Evaluation Metrics
-- ROC-AUC
-- F1-score
-- Precision
-- Recall
-- Confusion matrix
-
----
-
-# 2. DeBERTa Misinformation Fine-Tuning
+# 1. DeBERTa Misinformation Fine-Tuning
 
 ## File
 ```text
@@ -117,18 +69,18 @@ The pipeline saves:
 
 ---
 
-# 3. ConvLSTM Spatiotemporal Forecasting
+# 2. ConvLSTM Spatiotemporal Forecasting
 
 ## File
 ```text
 ts_convlstm_forecaster_train.py
 ```
 
-This pipeline trains a ConvLSTM forecasting model on:
-- gridded environmental data
-- spatiotemporal climate sequences
+This pipeline trains a ConvLSTM model using gridded environmental data
+and spatiotemporal climate sequences to predict fire occurrence.
 
-The model predicts future environmental conditions across spatial grids.
+The model uses 30 input timesteps to predict the probability of fire
+(`is_burning`) for each grid cell one timestep ahead.
 
 ---
 
@@ -168,23 +120,18 @@ The model excludes:
 during loss computation.
 
 ### Temporal Forecasting
-The ConvLSTM predicts:
-- future climate variables
-- spatiotemporal environmental evolution
+The ConvLSTM uses 30 input timesteps of gridded data to predict:
+- the probability of fire occurrence (`is_burning`) for each grid cell
+- one future timestep (`HORIZON = 1`)
 
 ### Metrics
-- MAE
-- RMSE
-- R² score
+- **PR-AUC (Average Precision):** Primary threshold-independent metric for evaluating fire-occurrence predictions and comparing model performance.
+- **F2-score:** Classification metric that places greater emphasis on recall, helping evaluate how well the model detects fire occurrences.
+- **Threshold selection:** The classification threshold is selected using validation F2 and then applied during test evaluation.
 
 # Running Training Pipelines
 
 From the project root:
-
-## TCN Bushfire Classifier
-```bash
-python -m src.training.tcn_classifier_train
-```
 
 ## DeBERTa Fine-Tuning
 ```bash

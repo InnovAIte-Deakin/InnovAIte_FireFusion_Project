@@ -1,15 +1,16 @@
+import logging
 from psycopg import AsyncConnection
 from .aggregator_service import AggregatorService
 from ...config.config import environment
 
+logger = logging.getLogger(__name__)
+
+
 async def sql_event_listener(aggregator_service: AggregatorService):
-
-    connection = await AsyncConnection.connect(environment.relational_db_url, autocommit=True)
-
-    # example sql : "NOTIFY fire_events_channel, 'test';"
-    await connection.execute("LISTEN fire_events_channel;")
-
-    # delegates 
-    async for notify in connection.notifies():
-        print(f"Received: {notify.payload}")
-        await aggregator_service.handle_events_update()
+    async with await AsyncConnection.connect(environment.relational_db_url, autocommit=True) as connection:
+        await connection.execute("LISTEN fire_events_channel;")
+        async for notify in connection.notifies():
+            try:
+                await aggregator_service.handle_events_update()
+            except Exception:
+                logger.exception("Forecast notification failed; continuing to listen")

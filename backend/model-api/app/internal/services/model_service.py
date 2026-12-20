@@ -1,7 +1,7 @@
 import asyncio
-import json
 import os
 from pathlib import Path
+from datetime import datetime, timezone
 
 import numpy as np
 import torch
@@ -18,6 +18,7 @@ from ...models.geojson_model import (
     Geometry,
     Properties,
 )
+from shared.convlstm_transport import CONTENT_TYPE, decode, validate_window
 from shared.tracing import start_consumer_span
 
 
@@ -245,16 +246,20 @@ class ModelService:
                 "forecast queue consume",
                 message.headers,
             ):
-                payload = json.loads(message.body.decode("utf-8"))
+                if message.content_type != CONTENT_TYPE:
+                    raise ValueError("Legacy or unverified forecast message")
+                validate_window(message.headers.get("window_end"), datetime.now(timezone.utc))
+                payload = {"input_tensor": decode(message.body)}
 
                 input_tensor = self._prepare_input(payload)
 
                 # Run CPU inference without blocking the async event loop.
-                with torch.inference_mode():
-                    probabilities = await asyncio.to_thread(
-                        self.model.predict,
-                        input_tensor,
-                    )
+                def predict():
+                    with torch.inference_mode():
+                        return self.model.predict(input_tensor)
+
+                probabilities = await asyncio.to_thread(predict)
+                validate_window(message.headers.get("window_end"), datetime.now(timezone.utc))
 
                 if isinstance(probabilities, torch.Tensor):
                     probabilities = probabilities.detach().cpu().numpy()
