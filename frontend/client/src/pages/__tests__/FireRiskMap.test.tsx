@@ -545,10 +545,7 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
 
     renderFireRiskMap();
 
-    await waitFor(() => {
-      expect(screen.getByText("STALE DATA")).toBeInTheDocument();
-      expect(screen.getByText(/Stale Forecast:/i)).toBeInTheDocument();
-    });
+    await waitFor(() => expect(screen.getByTestId("forecast-status-badge")).toHaveAttribute("data-status", "unverified"));
     expect(screen.queryByText("LIVE SYNC")).not.toBeInTheDocument();
   });
 
