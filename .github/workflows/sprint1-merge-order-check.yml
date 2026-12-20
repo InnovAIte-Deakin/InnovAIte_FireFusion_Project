@@ -1,0 +1,44 @@
+name: Sprint 1 independent merge order
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  merge-permutations:
+    if: github.head_ref == 'validation/sprint1-frontend-compatibility'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Test all six orders with merge commits and squash merges
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "FireFusion merge validation"
+          git config user.email "validation@example.invalid"
+          git config commit.gpgsign false
+          validation=$(git rev-parse HEAD)
+          base=1e795d5f7cb6a13f393299c4b4f690aea23b7c73
+          declare -A heads=([N]=112e1b946836167584f3af29d957d75cbd5e554a [R]=a105e08eec9201bb493d4ad4344af2565658571d [A]=a12fb651a20cd57e78826bb4dd397117b20432da)
+          git fetch origin "$base" "${heads[N]}" "${heads[R]}" "${heads[A]}"
+          for mode in merge squash; do
+            for order in NRA NAR RNA RAN ANR ARN; do
+              git checkout --detach "$base"
+              for ((i=0; i<3; i++)); do
+                label="${order:i:1}"
+                sha="${heads[$label]}"
+                if [[ "$mode" == merge ]]; then
+                  git merge --no-ff --no-edit "$sha"
+                else
+                  git merge --squash "$sha"
+                  git diff --cached --quiet || git commit -m "Squash $label"
+                fi
+              done
+              git diff --exit-code "$validation" HEAD -- . ':(exclude).github/workflows/sprint1-merge-order-check.yml'
+              echo "PASS $mode $order $(git rev-parse HEAD^{tree})"
+            done
+          done
+          git checkout --detach "$validation"

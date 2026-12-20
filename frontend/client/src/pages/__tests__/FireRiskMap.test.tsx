@@ -612,6 +612,21 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
     expect(latest.data.features[0].properties.fire_probability).toBe(0.96);
   });
 
+  it("rejects an older WebSocket forecast after a newer WebSocket forecast", async () => {
+    mockGetCurrent.mockResolvedValue(LIVE_BACKEND_GEOJSON);
+    renderFireRiskMap();
+    await waitFor(() => expect(screen.getByTestId("forecast-status-badge")).toHaveAttribute("data-status", "live"));
+    const payload = (generated_at: string, fire_probability: number) => ({
+      ...LIVE_BACKEND_GEOJSON,
+      features: [{ ...LIVE_BACKEND_GEOJSON.features[0], properties: { risk_factor: 1, fire_probability } }],
+      meta: { ...LIVE_BACKEND_GEOJSON.meta, generated_at },
+    });
+    act(() => wsInstances[0].onmessage?.({ data: JSON.stringify(payload("2026-12-20T06:10:00+00:00", 0.96)) }));
+    await waitFor(() => expect(geoJsonCalls[geoJsonCalls.length - 1].data.features[0].properties.fire_probability).toBe(0.96));
+    act(() => wsInstances[0].onmessage?.({ data: JSON.stringify(payload("2026-12-20T06:00:00+00:00", 0.12)) }));
+    expect(geoJsonCalls[geoJsonCalls.length - 1].data.features[0].properties.fire_probability).toBe(0.96);
+  });
+
   it("displays Unavailable instead of fabricated area, containment, or weather values when not supplied by API", async () => {
     mockGetCurrent.mockResolvedValue(LIVE_BACKEND_GEOJSON);
     renderFireRiskMap();
