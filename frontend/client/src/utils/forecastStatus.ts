@@ -37,6 +37,10 @@ function isNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
+function hasValidGeneratedAt(meta: ForecastMeta | null | undefined): boolean {
+  return typeof meta?.generated_at === 'string' && Number.isFinite(Date.parse(meta.generated_at))
+}
+
 // How old the forecast is right now, in seconds.
 // = the age the backend reported + the time that has passed since we received it.
 // This avoids comparing the backend's timestamp with the browser clock.
@@ -64,9 +68,6 @@ export function getForecastStatus({
   // The request failed, so there is no forecast to show. The page never shows example areas.
   if (failed) return 'unavailable'
 
-  // A forecast with no areas gives the user nothing to act on.
-  if (empty) return 'unavailable'
-
   // No (or unreadable) freshness information: we cannot prove it is live.
   if (!meta || typeof meta !== 'object' || !BACKEND_STATUSES.includes(meta.status ?? '')) {
     return 'unverified'
@@ -75,10 +76,10 @@ export function getForecastStatus({
   if (meta.status === 'unavailable') return 'unavailable'
   if (meta.status === 'stale') return 'stale'
 
-  // The backend says live. We only agree when it also gave us the age and the window,
-  // and the forecast has not aged past that window while the page was open.
+  // A valid ConvLSTM forecast may contain zero cells exceeding the prediction threshold.
+  // Only classify as live when generation timestamp, age, and freshness window are all valid.
   const age = ageSecondsNow(meta, receivedAt, now)
-  if (age === null || !isNumber(meta.stale_after_seconds) || meta.stale_after_seconds <= 0) {
+  if (!hasValidGeneratedAt(meta) || age === null || !isNumber(meta.stale_after_seconds) || meta.stale_after_seconds <= 0) {
     return 'unverified'
   }
   return age > meta.stale_after_seconds ? 'stale' : 'live'

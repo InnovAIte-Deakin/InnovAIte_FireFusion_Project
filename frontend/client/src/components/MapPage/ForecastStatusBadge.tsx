@@ -32,14 +32,19 @@ function describe(
     case 'loading':
       return 'Waiting for the forecast from the server.'
     case 'live':
+      if (empty) {
+        return age
+          ? `No areas exceed the prediction threshold. Updated ${age}`
+          : 'No areas exceed the prediction threshold.'
+      }
       return age ? `Updated ${age}` : ''
     case 'stale':
       // The backend writes this message to be shown as-is. If the backend said "live" and the
       // forecast has since aged out on this page, there is no message, so we use our own.
       if (meta?.status === 'stale' && meta.message) return meta.message
       return age
-        ? `Last updated ${age}. This forecast may be out of date.`
-        : 'This forecast may be out of date.'
+        ? `${empty ? 'No areas exceed the prediction threshold. ' : ''}Last updated ${age}. This forecast may be out of date.`
+        : `${empty ? 'No areas exceed the prediction threshold. ' : ''}This forecast may be out of date.`
     case 'unverified':
       return 'The forecast did not say how old it is, so we cannot confirm it is current.'
     case 'unavailable':

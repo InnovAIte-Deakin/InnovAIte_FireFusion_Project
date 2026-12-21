@@ -12,7 +12,6 @@ __pycache__/
 firefusion_env/
 venv/
 .venv/
-.env
 
 # OS metadata
 .DS_Store
@@ -22,7 +21,6 @@ venv/
 *.geojson
 *.csv
 
-.vscode/
 tmp/
 
 # Terraform
@@ -55,3 +53,5 @@ secrets.yaml
 # Rendered Kubernetes deployment artifacts
 infrastructure/rendered/
 devsecops-security-success.log
+config.bat
+node_modules
