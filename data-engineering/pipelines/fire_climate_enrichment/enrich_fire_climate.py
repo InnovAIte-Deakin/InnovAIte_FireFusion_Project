@@ -9,10 +9,6 @@ WEATHER_FILE = Path(
     "data-engineering/pipelines/realtime_weather/output/realtime_weather_validated.csv"
 )
 
-ENSO_FILE = Path(
-    "data-engineering/data/processed/noaa_cpc_enso_oni_processed_20260906.csv"
-)
-
 OUTPUT_FILE = BASE_DIR / "sample_fires_dual_climate_enriched.csv"
 
 
@@ -27,8 +23,28 @@ def load_weather():
     return pd.read_csv(WEATHER_FILE)
 
 
-def load_enso():
-    return pd.read_csv(ENSO_FILE)
+class EnsoInputError(ValueError):
+    """The selected processed ENSO file cannot be used for enrichment."""
+
+
+def load_enso(enso_file):
+    try:
+        with Path(enso_file).open("rb") as source:
+            enso = pd.read_csv(source, dtype={"oni_lag6m": float})
+    except (OSError, ValueError) as exc:
+        raise EnsoInputError(f"{enso_file}: {exc}") from exc
+
+    required = {"record_year_month", "oni_anomaly", "enso_phase", "oni_lag6m"}
+    missing = required.difference(enso.columns)
+    if missing:
+        raise EnsoInputError(f"{enso_file}: missing columns: {', '.join(sorted(missing))}")
+    if enso.empty:
+        raise EnsoInputError(f"{enso_file}: no ENSO records")
+    months = enso["record_year_month"].astype("string")
+    if not months.str.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", na=False).all():
+        raise EnsoInputError(f"{enso_file}: record_year_month must be YYYY-MM")
+    enso["oni_anomaly"] = pd.to_numeric(enso["oni_anomaly"], errors="coerce")
+    return enso
 
 
 def enrich_with_weather(fires, weather):
@@ -94,10 +110,10 @@ def enrich_with_enso(fires, enso):
     return enriched
 
 
-def main():
+def main(enso_file):
+    enso = load_enso(enso_file)
     fires = load_sample_fires()
     weather = load_weather()
-    enso = load_enso()
 
     enriched = enrich_with_weather(fires, weather)
     enriched = enrich_with_enso(enriched, enso)
@@ -109,5 +125,18 @@ def main():
     print(enriched)
 
 
+def cli(argv=None):
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--enso-file", type=Path, required=True, metavar="PATH",
+                        help="Processed ENSO CSV, absolute or relative to the working directory")
+    args = parser.parse_args(argv)
+    try:
+        main(args.enso_file)
+    except EnsoInputError as exc:
+        parser.error(f"--enso-file: {exc}")
+
+
 if __name__ == "__main__":
-    main()
+    cli()
