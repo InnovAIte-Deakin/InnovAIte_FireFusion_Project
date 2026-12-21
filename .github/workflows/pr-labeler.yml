@@ -1,3 +1,4 @@
+
 name: Automatic PR Labelling
 
 on:
@@ -59,6 +60,7 @@ jobs:
               "BE": "DC2626",
               "MI": "9333EA",
               "GitHub": "6B7280",
+              "Infrastructure": "0891B2",
           }
 
           # -----------------------------
@@ -137,6 +139,8 @@ jobs:
 
           def stream_labels(title, paths):
               labels = set()
+              shared_ai = False
+              root_config = False
 
               # Optional PR title tags
               for stream in STREAM_COLOURS:
@@ -159,26 +163,50 @@ jobs:
                   elif path.startswith(".github/"):
                       labels.add("GitHub")
 
+                  elif path.startswith("infrastructure/"):
+                      labels.add("Infrastructure")
+
                   elif path in {
                       "readme.md",
                       "contributing.md",
                       "codeowners",
                       "agents.md",
+                      "makefile",
+                      ".gitignore",
+                      ".coveragerc",
+                      "sonar-project.properties",
                   }:
-                      labels.add("GitHub")
+                      root_config = True
 
                   elif path.startswith("ai-modelling/"):
-                      if re.search(
-                          r"bushfire|convlstm|forecaster|era5|fire_risk",
+                      bf_match = re.search(
+                          r"bushfire|convlstm|forecaster|era5|fire_risk|"
+                          r"burning_cell|summarise_historic_fires|"
+                          r"t3_tuning_training_plan",
                           path,
-                      ):
-                          labels.add("BF")
+                      )
 
-                      if re.search(
+                      mi_match = re.search(
                           r"misinformation|deberta|narrative|urgency|nlp",
                           path,
-                      ):
+                      )
+
+                      if bf_match:
+                          labels.add("BF")
+
+                      if mi_match:
                           labels.add("MI")
+
+                      if not bf_match and not mi_match:
+                          shared_ai = True
+
+              # Shared AI Modelling fallback
+              if shared_ai and not labels.intersection({"BF", "MI"}):
+                  labels.update({"BF", "MI"})
+
+              # Repository configuration fallback
+              if root_config and not labels:
+                  labels.add("GitHub")
 
               return labels
 
