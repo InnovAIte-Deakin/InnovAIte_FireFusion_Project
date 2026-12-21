@@ -18,12 +18,13 @@ Real API endpoint (documented for production use):
 
     Victoria, Australia bounding box: 140.9,-39.2,150.0,-33.9
 
-NOTE ON THIS SANDBOX:
-    firms.modaps.eosdis.nasa.gov is not reachable from this environment's
-    network allowlist, so live fetch below will fail over automatically
-    to `generate_sample_firms_data()`, which produces realistic sample
-    hotspots in the exact FIRMS CSV schema over Victoria. Swap in your
-    MAP_KEY and this script will pull real data unmodified elsewhere.
+SAMPLE DATA:
+    If every live source fails, nothing is loaded and the run is logged as
+    FAILED (exit code 1). `generate_sample_firms_data()` is only used for
+    local demos when FIRMS_ALLOW_SAMPLE_DATA=1 is set, and those rows are
+    saved with source = 'SAMPLE_DATA' so they can't be mistaken for real
+    detections. A successful fetch with zero rows is a normal quiet day and
+    is logged as SUCCESS with nothing inserted.
 
 Developer Instructions compliance:
     1. Source documented above (URL + comments).
@@ -43,6 +44,7 @@ CHANGELOG (this revision):
 
 import os
 import io
+import sys
 import math
 import random
 import logging
@@ -124,7 +126,7 @@ def fetch_firms_data(map_key=FIRMS_MAP_KEY, sources=FIRMS_SOURCES, area=VIC_BBOX
             continue
 
     if not frames:
-        log.warning("All live FIRMS sources failed. Falling back to sample data.")
+        log.error("All live FIRMS sources failed.")
         return None, sources, succeeded
 
     combined = pd.concat(frames, ignore_index=True)
@@ -412,7 +414,11 @@ def load_to_db(df, sources_attempted, sources_succeeded, record_type="ACTIVE", s
 
             conn.commit()
 
-        status = "SUCCESS" if sources_succeeded else "PARTIAL"
+        if sources_succeeded:
+            status = "SUCCESS"
+        else:
+            status = "FAILED"
+            error_message = error_message or "All FIRMS sources failed; nothing loaded."
 
     except Exception as e:
         error_message = str(e)
@@ -430,16 +436,56 @@ def load_to_db(df, sources_attempted, sources_succeeded, record_type="ACTIVE", s
 # ---------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------
-def main(fetch = fetch_firms_data, loader = load_to_db, boundary = None):
-    df, attempted, succeeded = fetch()
-    if df is None or df.empty:
-        df = generate_sample_firms_data(n = 40)
-        succeeded = ["SAMPLE_DATA"]
+SAMPLE_SOURCE = "SAMPLE_DATA"
 
-    if boundary is None:
-        boundary = load_victoria_boundary()
-    df = filter_to_victoria_boundary(df, boundary)
-    loader(df, attempted, succeeded, record_type = "ACTIVE", source = "NASA_FIRMS")
+# Columns of a FIRMS CSV, used for an empty frame when nothing was fetched.
+SAMPLE_COLUMNS = [
+    "latitude", "longitude", "bright_ti4", "scan", "track", "acq_date", "acq_time",
+    "satellite", "instrument", "confidence", "version", "bright_ti5", "frp",
+    "daynight", "source_product",
+]
+
+
+def sample_data_allowed():
+    """Sample data is only for local demos, and only when asked for explicitly."""
+    return os.environ.get("FIRMS_ALLOW_SAMPLE_DATA") == "1"
+
+
+def main(fetch = fetch_firms_data, loader = load_to_db, boundary = None):
+    """
+    Fetch live FIRMS data and load it.
+
+    - Live data (even zero rows on a quiet day) is loaded as NASA_FIRMS.
+    - If every source fails, nothing is loaded into Fire_Incident_Record:
+      the run is logged as FAILED and the script exits with code 1, so the
+      scheduled workflow shows the failure instead of hiding it.
+    - Generated sample data is only used when FIRMS_ALLOW_SAMPLE_DATA=1 is
+      set (local demos), and is saved with source = 'SAMPLE_DATA' so it can
+      never be mistaken for real detections.
+    """
+    df, attempted, succeeded = fetch()
+
+    if df is None:
+        if not sample_data_allowed():
+            log.error("No live FIRMS data. Not loading sample data into the shared table.")
+            loader(pd.DataFrame(columns=SAMPLE_COLUMNS), attempted, [], record_type = "ACTIVE", source = "NASA_FIRMS")
+            return 1
+        log.warning("No live FIRMS data. FIRMS_ALLOW_SAMPLE_DATA=1, so loading labelled sample data.")
+        df = generate_sample_firms_data(n = 40)
+        source = SAMPLE_SOURCE
+        succeeded = [SAMPLE_SOURCE]
+    else:
+        source = "NASA_FIRMS"
+
+    if not df.empty:
+        if boundary is None:
+            boundary = load_victoria_boundary()
+        df = filter_to_victoria_boundary(df, boundary)
+    else:
+        log.info("Live FIRMS sources returned no detections for this window.")
+
+    loader(df, attempted, succeeded, record_type = "ACTIVE", source = source)
+    return 0
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
