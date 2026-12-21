@@ -276,6 +276,42 @@ describe("FireRiskMap rendering with backend-supplied GeoJSON", () => {
     expect(geoJsonCalls.at(-1).data.features).toHaveLength(0);
   });
 
+  it("distinguishes a valid zero-feature live forecast from unavailable", async () => {
+    mockGetCurrent.mockResolvedValue({
+      type: "FeatureCollection",
+      features: [],
+      meta: {
+        status: "live",
+        generated_at: "2026-12-06T00:00:00+00:00",
+        age_seconds: 60,
+        stale_after_seconds: 900,
+      },
+    });
+    renderFireRiskMap();
+    await waitFor(() =>
+      expect(screen.getByTestId("forecast-status-badge")).toHaveAttribute("data-status", "live")
+    );
+    expect(screen.getByTestId("forecast-status-badge")).toHaveTextContent(
+      /No areas exceed the prediction threshold/i
+    );
+    expect(geoJsonCalls.at(-1).data.features).toHaveLength(0);
+  });
+
+  it("marks a forecast as unverified when generated_at is missing", async () => {
+    mockGetCurrent.mockResolvedValue({
+      ...LIVE_BACKEND_GEOJSON,
+      meta: {
+        status: "live",
+        age_seconds: 60,
+        stale_after_seconds: 900,
+      },
+    });
+    renderFireRiskMap();
+    await waitFor(() =>
+      expect(screen.getByTestId("forecast-status-badge")).toHaveAttribute("data-status", "unverified")
+    );
+  });
+
   it("keeps rendering polygons and displays STALE DATA warning when meta.status is stale", async () => {
     mockGetCurrent.mockResolvedValue({
       ...LIVE_BACKEND_GEOJSON,
