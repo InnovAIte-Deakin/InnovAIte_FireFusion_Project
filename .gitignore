@@ -21,6 +21,7 @@ venv/
 # Data files (large)
 *.geojson
 *.csv
+ai-modelling/src/data/bushfire/*_cache.npy
 
 .vscode/
 tmp/
