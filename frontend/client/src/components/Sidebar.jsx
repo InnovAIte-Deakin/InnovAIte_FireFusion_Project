@@ -26,14 +26,14 @@ const menuItems = [
   {
     label: "Fire Map",
     icon: Map,
-    badge: "7",
+    badge: null,
     path: "/fire-map",
     activePaths: ["/fire-map"],
   },
   {
     label: "Misinformation Review",
     icon: Shield,
-    badge: "14",
+    badge: null,
     path: "/misinfo",
     activePaths: ["/misinfo", "/misinfo-review", "/misinformation-review"],
   },
@@ -132,20 +132,20 @@ export default function Sidebar({ collapsed, onToggle }) {
         <>
           <div className="ban-card">
             <h3>
-              <span></span>Total Fire Ban
+              <span></span>Fire ban status
             </h3>
-            <p>No fires permitted</p>
-            <small>Catastrophic conditions.</small>
+            <p>Not available</p>
+            <small>No official fire ban data is connected yet.</small>
           </div>
 
           <div className="weather-grid">
-            <InfoBox icon={Thermometer} title="Temperature" value="42°C" />
-            <InfoBox icon={Wind} title="Wind Speed" value="45 km/h" />
-            <InfoBox icon={Droplets} title="Humidity" value="18%" />
-            <InfoBox icon={Eye} title="Visibility" value="3 km" />
+            <InfoBox icon={Thermometer} title="Temperature" value="Not available" />
+            <InfoBox icon={Wind} title="Wind Speed" value="Not available" />
+            <InfoBox icon={Droplets} title="Humidity" value="Not available" />
+            <InfoBox icon={Eye} title="Visibility" value="Not available" />
           </div>
 
-          <p className="last-update">Last updated: 14:30</p>
+          <p className="last-update">Weather data: not available</p>
 
           <div className="sidebar-bottom">
             <p className="section-title">System</p>
@@ -154,7 +154,6 @@ export default function Sidebar({ collapsed, onToggle }) {
               <span>
                 <Bell size={17} /> Notifications
               </span>
-              <b>3</b>
             </button>
 
             <button
@@ -183,8 +182,6 @@ export default function Sidebar({ collapsed, onToggle }) {
 
             <small className="version">
               Version 2.4.1
-              <br />
-              Last sync: 2 min ago
             </small>
           </div>
         </>
