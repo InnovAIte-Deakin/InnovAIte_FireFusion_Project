@@ -23,21 +23,23 @@ This pipeline enriches sample fire records with two climate signals:
 - `enso_phase`
 - `oni_lag6m`
 
-The backward join selects the latest season centre at or before the fire month.
-The existing `enso_match_date` is the first day of the fire month. Three columns
-describe the selected record.
+The backward join looks for the latest season centre with a finite ONI anomaly
+at or before the fire month. A missing anomaly cannot hide an earlier valid
+reading. Use the centre only if it falls in the fire month or either of the
+two previous calendar months. The existing `enso_match_date` is the first day
+of the fire month.
 
 | Column | Meaning |
 |---|---|
-| `enso_source_month` | Centre month of the selected three-month season, formatted as YYYY-MM. |
+| `enso_source_month` | Latest valid candidate's centre month, formatted as YYYY-MM, even when too old to use. |
 | `enso_age_months` | Calendar months from that centre to the fire month. |
-| `enso_match_status` | `exact` for the same centre month, `prior` for an earlier one, or `unmatched` when there is no eligible row. |
+| `enso_match_status` | `exact` for the same month, `prior` for one or two months earlier, or `unmatched` otherwise. |
 
-An unmatched fire stays in the CSV with empty climate values, source month and age.
-The join has no maximum age. The status describes the month match. Individual
-features such as `oni_lag6m` can be missing even when a season matches.
-When a season exists but its anomaly is missing, its source month and age
-remain visible. The anomaly and its derived phase are both empty.
+An unmatched fire stays in the CSV with all three ENSO fields empty. If no valid
+candidate exists, the source month and age are also empty. The pipeline logs
+one warning per affected fire month with a row count and the last valid centre,
+if any. On a match the phase and lag come from the selected reading. A missing
+`oni_lag6m` alone does not disqualify a reading.
 
 For example, July's JJA reading includes August observations. A July fire can
 match JJA in a historical dataset even though that reading was unavailable
