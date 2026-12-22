@@ -7,9 +7,14 @@ This pipeline enriches sample fire records with two climate signals:
 
 ## Inputs
 
-- `sample_fires.csv`
-- `realtime_weather_validated.csv`
-- processed ENSO / ONI CSV (the script currently selects the 20260906 file)
+Git ignores both local inputs. Place them at these paths relative to the repository root.
+
+- `data-engineering/pipelines/fire_climate_enrichment/sample_fires.csv` with `fire_datetime` and `location_id`
+- `data-engineering/pipelines/realtime_weather/output/realtime_weather_validated.csv` with `location_id`, `temperature_c`, `wind_speed_kmh`, `relative_humidity` and `source_system`
+
+The processed ENSO CSV needs `record_year_month` (YYYY-MM), `oni_anomaly`,
+`enso_phase` and `oni_lag6m`. The reader treats nonnumeric anomalies as
+missing. Choose the snapshot at run time.
 
 ## Enriched fields
 
@@ -46,8 +51,24 @@ the version then available. [NOAA CPC ONI](https://www.cpc.ncep.noaa.gov/product
 
 ## Run
 
-From the repository root:
+Run from the repository root with pandas installed. For an offline replay,
+replace the example path with the processed ENSO CSV you want to use.
 
 ```bash
-python data-engineering/pipelines/fire_climate_enrichment/enrich_fire_climate.py
+python data-engineering/pipelines/fire_climate_enrichment/enrich_fire_climate.py --enso-file path/to/processed.csv
 ```
+
+To download NOAA data and enrich the fires in one run, use
+
+```bash
+python data-engineering/pipelines/enso/fetch_enso.py --enrich
+```
+
+The same flag works with `data-engineering/fetch_enso.py`.
+With `--enrich`, the importer passes the processed CSV path to the join
+after both CSV writes succeed. A failed import stops the run. Without
+`--enrich`, the importer only refreshes the ENSO files.
+
+Enrichment writes `sample_fires_dual_climate_enriched.csv` beside
+`sample_fires.csv`. Check the command's exit status before using the result.
+An earlier output can still be present after a failure.

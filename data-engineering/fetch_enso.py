@@ -1,4 +1,6 @@
+import argparse
 import os
+import subprocess
 import sys
 import logging
 from datetime import datetime
@@ -23,7 +25,10 @@ DATASETS_ENSO_DIR = os.path.join(BASE_DIR, "datasets", "enso")
 
 # Official NOAA CPC ONI ASCII Endpoint
 NOAA_ONI_URL = "https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt"
-DATE_STAMP = datetime.now().strftime("%Y%m%d")
+
+
+def _date_stamp():
+    return datetime.now().strftime("%Y%m%d")
 
 
 def create_directories():
@@ -33,11 +38,11 @@ def create_directories():
         logger.info(f"Directory verified: {folder}")
 
 
-def fetch_raw_data():
+def fetch_raw_data(date_stamp=None):
     """
     Stage 2: Extraction — Fetch untouched raw dataset from NOAA CPC and preserve in data/raw/.
     """
-    raw_filename = f"noaa_cpc_enso_oni_raw_{DATE_STAMP}.ascii"
+    raw_filename = f"noaa_cpc_enso_oni_raw_{date_stamp or _date_stamp()}.ascii"
     raw_filepath = os.path.join(RAW_DATA_DIR, raw_filename)
     
     logger.info(f"Fetching raw ENSO data from: {NOAA_ONI_URL}")
@@ -47,6 +52,12 @@ def fetch_raw_data():
 
 
 def transform_and_standardise(raw_filepath):
+    """Save both CSVs and return the standardised DataFrame."""
+    df_clean, _ = _transform_and_save(raw_filepath, _date_stamp())
+    return df_clean
+
+
+def _transform_and_save(raw_filepath, date_stamp):
     """
     Stage 4: Transformation — Clean and align with FireFusion Star Schema & Time_Registry.
     Saves to data/processed/ and datasets/enso/.
@@ -109,25 +120,37 @@ def transform_and_standardise(raw_filepath):
     df_clean = df_sorted[final_cols]
     
     # 1. Save processed CSV file to data/processed/ 
-    processed_filename = f"noaa_cpc_enso_oni_processed_{DATE_STAMP}.csv"
+    processed_filename = f"noaa_cpc_enso_oni_processed_{date_stamp}.csv"
     processed_filepath = os.path.join(PROCESSED_DATA_DIR, processed_filename)
     df_clean.to_csv(processed_filepath, index=False)
     logger.info(f"Processed dataset saved to: {processed_filepath}")
     
     # 2. Save dataset copy to datasets/enso/
-    enso_dataset_filename = f"noaa_cpc_enso_oni_{DATE_STAMP}.csv"
+    enso_dataset_filename = f"noaa_cpc_enso_oni_{date_stamp}.csv"
     enso_dataset_path = os.path.join(DATASETS_ENSO_DIR, enso_dataset_filename)
     df_clean.to_csv(enso_dataset_path, index=False)
     logger.info(f"Standard dataset copy saved to: {enso_dataset_path}")
     
-    return df_clean
+    return df_clean, processed_filepath
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--enrich", action="store_true",
+                        help="Run fire climate enrichment with this run's processed ENSO CSV.")
+    args = parser.parse_args(argv)
+
     logger.info("Starting El Niño (ENSO) Data Engineering Pipeline...")
     create_directories()
-    raw_path = fetch_raw_data()
-    df_clean = transform_and_standardise(raw_path)
+    date_stamp = _date_stamp()
+    raw_path = fetch_raw_data(date_stamp)
+    _, processed_path = _transform_and_save(raw_path, date_stamp)
+    if args.enrich:
+        script = os.path.join(BASE_DIR, "pipelines", "fire_climate_enrichment", "enrich_fire_climate.py")
+        subprocess.run(
+            [sys.executable, script, "--enso-file", processed_path],
+            check=True, cwd=os.path.dirname(BASE_DIR),
+        )
     logger.info("EL NIÑO DATA PIPELINE COMPLETED SUCCESSFULLY!")
 
 
