@@ -29,93 +29,15 @@ What gets tuned, the search spaces and the GPU budget are set out in the [T3 tun
 5. Each trial becomes one W&B run named `trial-N` in the `firefusion-bushfire-tuning` project. All trials in a study share a group named `{variant}-{loss}-{UTC start time}`, for example `baseline-tversky-20261217-0330`, which is also the Optuna study name.
 6. When the study finishes, the best trial's settings and scores are saved to `src/models/bushfire/checkpoints/optuna_best_params_{study name}.json`, with the study name also stored inside the file as `study`. Each study gets its own file, so repeat studies of one variant and loss don't overwrite each other. Final training should be given the file for the study the team chose, rather than picking up the newest one.
 
-**Logged per run:**
-
-- **Config (inputs):** every `TrialConfig` field, plus `data_path`, `label_path` and `features`. Only the settings listed in Optuna's parameters were tuned. The rest are fixed, or unused by that run's variant and loss (for example `focal_gamma` on a Tversky run).
-- **Each epoch:** `train_loss`, `val_loss`, `val_pr_auc`, `val_f2` and `best_val_pr_auc`.
-- **Summary (one value per run):** `best_val_pr_auc`, `best_epoch`, `best_f2` and `best_threshold`; the full `compute_metrics()` output at the best epoch under `best_scores.*` (precision, recall, tp/fp/fn and more); `persistence_f2`, the bar to beat; `end_reason` (`completed`, `pruned` or `failed`); and `runtime_min`. Summing `runtime_min` shows GPU hours used against the 200-hour budget.
-
-**Reading the runs table:**
-
-- Rank trials by `best_val_pr_auc`, not `val_pr_auc`. W&B copies each metric's last logged value into the summary, so the unprefixed `val_*` columns show the epoch a trial stopped at, not its best.
-- Pruned runs have no `best_*` values, because they stop before the result is recorded. Their progress is still in the per-epoch charts.
-
-Tracking is optional: see [Local setup](#local-setup-optional) to run without W&B.
+What each run logs, how to read the results, and how to set up and run W&B locally are covered in the [W&B guide](wandb_guide.md).
 
 The Misinformation stream's Hugging Face training can log to the same W&B account by setting `report_to="wandb"`. Shared naming conventions are covered in the separate shared-setup card.
-
-## Local setup (optional)
-
-Runs go to the shared W&B account, so everyone on the team can see them. On a personal computer, set two environment variables before running so your details are not uploaded:
-
-- `WANDB__DISABLE_META=true` stops W&B recording system details such as your username, file paths and git remote. Note the double underscore.
-- `WANDB_HOST=laptop` replaces your computer's name, which often contains your own name, with `laptop`.
-
-Leave both unset on the GCP machine: it holds no personal details, and its machine details help confirm which runs used the L4.
-
-### Setting them for one terminal session
-
-Each terminal needs them set again after it is closed.
-
-**macOS / Linux:**
-
-```bash
-export WANDB__DISABLE_META=true
-export WANDB_HOST=laptop
-```
-
-**Windows (PowerShell):**
-
-```powershell
-$env:WANDB__DISABLE_META="true"
-$env:WANDB_HOST="laptop"
-```
-
-### Setting them permanently
-
-- **macOS:** add the two `export` lines to `~/.zshrc`, then open a new terminal.
-- **Linux:** add the two `export` lines to `~/.bashrc`, then open a new terminal.
-- **Windows:** search for "Edit environment variables for your account", add both under *User variables*, then open a new terminal.
-
-To check they are set, run `echo $WANDB_HOST` (macOS/Linux) or `echo $env:WANDB_HOST` (PowerShell). It should print `laptop`.
-
-### Running without W&B
-
-Log in once with `wandb login` before your first tracked run. Without a login, the script stops at the first trial and waits for an answer.
-
-For smoke tests, or anything that should not appear in the shared project, set `WANDB_MODE`:
-
-- `disabled`: nothing is saved. The script runs exactly as normal otherwise.
-- `offline`: runs are saved only in the local `wandb/` folder, and can be uploaded later with `wandb sync`.
-
-**macOS / Linux** (applies to this one command only):
-
-```bash
-WANDB_MODE=disabled python -m src.training.tune_convlstm --variant bilstm --quick --n-trials 1
-```
-
-**Windows (PowerShell)** (applies until the terminal is closed, or until removed with `Remove-Item Env:WANDB_MODE`):
-
-```powershell
-$env:WANDB_MODE="disabled"
-python -m src.training.tune_convlstm --variant bilstm --quick --n-trials 1
-```
-
-### Quick pipeline checks
-
-`--quick` runs each trial for 2 epochs instead of up to 40, to check that the pipeline works end to end. It is not for tuning:
-
-- Trials are too short to be pruned (pruning starts at epoch 25), and the scores mean nothing about which settings are best.
-- Runs are tagged `quick` in W&B, so they can be filtered out of the dashboard.
-- The best settings are not saved, so a quick run can't be mistaken for a real study's results.
-
-Each quick trial takes about 30 minutes on a laptop CPU.
 
 ## Where tracking fits in the plan
 
 | Plan step | What tracking provides |
 | --- | --- |
-| Smoke test all 4 variants (Sprint 1, local) | Run with `--quick` and `WANDB_MODE=disabled` (see [Local setup](#local-setup-optional)), so test runs are short and don't mix with real results |
+| Smoke test all 4 variants (Sprint 1, local) | Run with `--quick` and `WANDB_MODE=disabled` (see the [W&B guide](wandb_guide.md#run)), so test runs are short and don't mix with real results |
 | Pick tuning data (area × years) | Each run records its data file and input features, so results stay tied to the data they came from |
 | L4 timing trials | `runtime_min` per run gives the hours-per-trial figure that decides whether to keep or trim the search space |
 | Loss comparison on M1 | The 3 runs are logged as their own group and compared on validation PR-AUC to pick the loss |

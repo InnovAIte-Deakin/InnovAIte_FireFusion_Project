@@ -19,7 +19,7 @@ W&B tracking:
     WANDB_MODE=disabled (or WANDB_MODE=offline to keep runs local for a later
     `wandb sync`). On a personal computer, also set WANDB__DISABLE_META=true and
     WANDB_HOST=laptop so your computer name, username and file paths are not
-    uploaded. See "Local setup" in docs/tuning_workflow.md.
+    uploaded. See docs/wandb_guide.md.
 
     Example (macOS/Linux):
         WANDB_MODE=disabled python -m src.training.tune_convlstm --variant bilstm --quick --n-trials 1

@@ -183,7 +183,7 @@ uvicorn api.main:app --reload --host 0.0.0.0 --port 8080
 # Bushfire LSTM forecaster
 python src/training/LSTM/ts_forecaster_train.py
 
-# Bushfire ConvLSTM tuning, run from ai-modelling/ (W&B setup: docs/tuning_workflow.md)
+# Bushfire ConvLSTM tuning, run from ai-modelling/ (W&B setup: docs/wandb_guide.md)
 python -m src.training.tune_convlstm --variant baseline --loss tversky
 
 # Binary misinformation DeBERTa classifier
