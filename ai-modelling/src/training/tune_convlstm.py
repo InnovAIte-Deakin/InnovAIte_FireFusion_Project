@@ -8,18 +8,33 @@ MAX_EPOCHS per trial with a MIN_EPOCHS floor, TPE sampler and median pruner.
 Usage (from ai-modelling/, with the virtual environment from README.md active):
     python -m src.training.tune_convlstm --variant baseline --loss tversky
     python -m src.training.tune_convlstm --variant attention --loss focal --n-trials 13
+    python -m src.training.tune_convlstm --variant bilstm --quick --n-trials 1
 
 Variants: baseline, bilstm, biconvlstm, attention
 Losses: tversky, focal, bce (weighted BCE)
+
+W&B tracking:
+    Log in once with `wandb login` before the first run, or the script will stop
+    at the first trial and wait for an answer. To run without W&B, set
+    WANDB_MODE=disabled (or WANDB_MODE=offline to keep runs local for a later
+    `wandb sync`). On a personal computer, also set WANDB__DISABLE_META=true and
+    WANDB_HOST=laptop so your computer name, username and file paths are not
+    uploaded. See docs/wandb_guide.md.
+
+    Example (macOS/Linux):
+        WANDB_MODE=disabled python -m src.training.tune_convlstm --variant bilstm --quick --n-trials 1
 """
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
-from dataclasses import dataclass
+import time
+from dataclasses import asdict, dataclass
 import numpy as np
 import optuna
 import torch
+import wandb
 from torch.utils.data import DataLoader
 from sklearn.preprocessing import StandardScaler
 from ..models.bushfire.ts_convlstm_forecaster import ForecasterConfig, MultivariateTSForecaster
@@ -45,8 +60,13 @@ N_TRIALS = 10
 MAX_EPOCHS = 40
 MIN_EPOCHS = 25
 PATIENCE = 10
+# --quick: just enough epochs to check the pipeline end to end, not to tune
+QUICK_MAX_EPOCHS = 2
+QUICK_MIN_EPOCHS = 1
+QUICK_PATIENCE = 1
 VARIANTS = ("baseline", "bilstm", "biconvlstm", "attention")
 LOSSES = ("tversky", "focal", "bce")
+WANDB_PROJECT = "firefusion-bushfire-tuning"
 
 
 @dataclass
@@ -82,6 +102,11 @@ class TrialConfig:
     hidden_size_2: int = 16
     dropout: float = 0.2
     seed: int = 42                      # same for every trial, so score differences come from the settings
+
+    # Stopping rules: the T3 plan's values by default
+    max_epochs: int = MAX_EPOCHS
+    min_epochs: int = MIN_EPOCHS
+    patience: int = PATIENCE
 
 
 def prepare_data():
@@ -260,8 +285,9 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
             after every epoch, where metrics is a dict of that epoch's values
 
     Outputs:
-        dict: best_val_pr_auc, the epoch it was reached (best_epoch), and the
-            F2 and threshold at that epoch (best_f2, best_threshold)
+        dict: best_val_pr_auc, the epoch it was reached (best_epoch), the
+            F2 and threshold at that epoch (best_f2, best_threshold), and the
+            full compute_metrics() output at that epoch (best_scores)
     """
     # Seed before building the model and loaders: weight init and batch shuffling both draw from these generators
     torch.manual_seed(cfg.seed)
@@ -288,8 +314,9 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
     best_epoch = 0
     best_f2 = None
     best_threshold = None
+    best_scores = None
     patience_counter = 0
-    for epoch in range(1, MAX_EPOCHS + 1):
+    for epoch in range(1, cfg.max_epochs + 1):
         train_loss = train_one_epoch(model, train_loader, criterion, optimizer, DEVICE)
         val_loss = evaluate(model, val_loader, criterion, DEVICE)
 
@@ -308,6 +335,7 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
             best_epoch = epoch
             best_f2 = scores["f2"]
             best_threshold = threshold
+            best_scores = scores
             patience_counter = 0
         else:
             patience_counter += 1
@@ -321,7 +349,7 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
                 "best_val_pr_auc": best_val_pr_auc,
             })
 
-        if epoch >= MIN_EPOCHS and patience_counter >= PATIENCE:
+        if epoch >= cfg.min_epochs and patience_counter >= cfg.patience:
             break
 
     return {
@@ -329,23 +357,67 @@ def train_and_evaluate(cfg, data, on_epoch_end=None):
         "best_epoch": best_epoch,
         "best_f2": best_f2,
         "best_threshold": best_threshold,
+        "best_scores": best_scores,
     }
 
 
-def objective(trial, data, variant, loss):
+def objective(trial, data, variant, loss, group, bar_f2, quick):
+    """
+    Run one Optuna trial and track it as one W&B run.
+
+    Inputs:
+        trial (optuna.Trial): the trial choosing the settings
+        data (dict): output of prepare_data()
+        variant (str): one of VARIANTS
+        loss (str): one of LOSSES
+        group (str): W&B group for this study, so its trials appear together
+        bar_f2 (float or None): persistence F2, stored with each run for comparison
+        quick (bool): if True, use the short stopping rules from --quick
+
+    Outputs:
+        float: best validation PR-AUC of the trial
+    """
     cfg = suggest_config(trial, variant, loss)
+    # Apply --quick before wandb.init: config=asdict(cfg) is uploaded there, so changing cfg afterwards would log the plan's stopping rules for a 2-epoch run
+    if quick:
+        cfg.max_epochs = QUICK_MAX_EPOCHS
+        cfg.min_epochs = QUICK_MIN_EPOCHS
+        cfg.patience = QUICK_PATIENCE
 
-    def on_epoch_end(epoch, metrics):
-        # Report the same metric that objective returns (PR-AUC), or pruning and ranking will disagree
-        trial.report(metrics["val_pr_auc"], epoch)
-        if trial.should_prune():
-            raise optuna.TrialPruned()
+    run = wandb.init(
+        project=WANDB_PROJECT,
+        group=group,
+        name=f"trial-{trial.number}",
+        config={**asdict(cfg), "data_path": DATA_PATH, "label_path": LABEL_PATH, "features": FEATURES},
+        tags=["quick"] if quick else None,
+    )
+    run.summary["persistence_f2"] = bar_f2
+    start = time.time()
+    end_reason = "failed"
 
-    result = train_and_evaluate(cfg, data, on_epoch_end=on_epoch_end)
-    trial.set_user_attr("best_f2", result["best_f2"])
-    trial.set_user_attr("best_epoch", result["best_epoch"])
-    trial.set_user_attr("best_threshold", result["best_threshold"])
-    return result["best_val_pr_auc"]
+    try:
+        def on_epoch_end(epoch, metrics):
+            run.log(metrics, step=epoch)
+            # Report the same metric that objective returns (PR-AUC), or pruning and ranking will disagree
+            trial.report(metrics["val_pr_auc"], epoch)
+            if trial.should_prune():
+                raise optuna.TrialPruned()
+
+        result = train_and_evaluate(cfg, data, on_epoch_end=on_epoch_end)
+        end_reason = "completed"
+        run.summary.update(result)
+        trial.set_user_attr("best_f2", result["best_f2"])
+        trial.set_user_attr("best_epoch", result["best_epoch"])
+        trial.set_user_attr("best_threshold", result["best_threshold"])
+        return result["best_val_pr_auc"]
+    except optuna.TrialPruned:
+        end_reason = "pruned"
+        raise
+    finally:
+        run.summary["end_reason"] = end_reason
+        run.summary["runtime_min"] = (time.time() - start) / 60
+        # Always finish the run here: if a pruned or crashed trial leaves it open, wandb.init returns that same run, and the next trial logs into it
+        run.finish()
 
 
 def parse_args():
@@ -354,26 +426,35 @@ def parse_args():
     parser.add_argument("--variant", choices=VARIANTS, default="baseline", help="model variant to tune")
     parser.add_argument("--loss", choices=LOSSES, default="tversky", help="loss to train with")
     parser.add_argument("--n-trials", type=int, default=N_TRIALS, help="number of trials in the study")
+    parser.add_argument("--quick", action="store_true", help="2 epochs per trial, to check the pipeline end to end")
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
     print("Using device:", DEVICE)
-    print(f"Tuning variant={args.variant}, loss={args.loss}, trials={args.n_trials}")
+    print(f"Tuning variant={args.variant}, loss={args.loss}, trials={args.n_trials}, quick={args.quick}")
     data = prepare_data()
 
     # Use the trials' input_steps: a different value would score persistence on different windows
     bar_f2 = persistence_f2(data, input_steps=TrialConfig().input_steps)
     print("Persistence F2 (bar to beat):", bar_f2)
 
+    # Stamp the group in UTC: the laptop and GCP use different time zones, so local time would sort studies out of order
+    started = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
+    group = f"{args.variant}-{args.loss}-{started}"
+
     # Keep "maximize" while scoring on PR-AUC: "minimize" would silently search for the worst settings
     study = optuna.create_study(
+        study_name=group,
         direction="maximize",
         sampler=optuna.samplers.TPESampler(n_startup_trials=5, seed=42),
         pruner=optuna.pruners.MedianPruner(n_warmup_steps=MIN_EPOCHS),
     )
-    study.optimize(lambda trial: objective(trial, data, args.variant, args.loss), n_trials=args.n_trials)
+    study.optimize(
+        lambda trial: objective(trial, data, args.variant, args.loss, group, bar_f2, args.quick),
+        n_trials=args.n_trials,
+    )
 
     print("\nBest val PR-AUC:", study.best_value)
     print("Best params:")
@@ -383,9 +464,16 @@ def main():
     best = study.best_trial.user_attrs
     print(f"Best trial F2: {best['best_f2']} at epoch {best['best_epoch']} (threshold {best['best_threshold']})")
 
-    out_path = f"src/models/bushfire/checkpoints/optuna_best_params_{args.variant}_{args.loss}.json"
+    # Don't save --quick results: a 2-epoch study's best params look like a real study's, and could be picked for final training by mistake
+    if args.quick:
+        print("Quick run: best params not saved.")
+        return
+
+    # Keep the study name in the file name: a fixed name would silently overwrite the previous study of this variant and loss
+    out_path = f"src/models/bushfire/checkpoints/optuna_best_params_{group}.json"
     with open(out_path, "w") as f:
         json.dump({
+            "study": group,
             "variant": args.variant,
             "loss": args.loss,
             "value": study.best_value,

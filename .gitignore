@@ -25,6 +25,7 @@ ai-modelling/src/data/bushfire/*_cache.npy
 
 .vscode/
 tmp/
+wandb/
 
 # Terraform
 **/.terraform/*

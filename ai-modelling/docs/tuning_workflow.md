@@ -1,6 +1,6 @@
 # Tuning and Tracking Approach
 
-> **Status:** Planned, not yet implemented. Implementation is tracked on the Planner card "[Tuning Trials | Internal] Configure tuning script & run 2 short validation trials". This doc will be updated once tracking is in place.
+> **Status:** Implemented in `src/training/tune_convlstm.py`. Tested end to end locally on CPU; not yet run on the GCP L4.
 
 ## Decision
 
@@ -26,11 +26,10 @@ What gets tuned, the search spaces and the GPU budget are set out in the [T3 tun
    - **Best epoch:** the epoch with the highest validation PR-AUC. Its scores are the trial's result.
 
    The same callback logs these values to W&B.
-5. Each trial becomes one W&B run with its full config attached. Runs are grouped by study (loss comparison, then one group per variant).
+5. Each trial becomes one W&B run named `trial-N` in the `firefusion-bushfire-tuning` project. All trials in a study share a group named `{variant}-{loss}-{UTC start time}`, for example `baseline-tversky-20261217-0330`, which is also the Optuna study name.
+6. When the study finishes, the best trial's settings and scores are saved to `src/models/bushfire/checkpoints/optuna_best_params_{study name}.json`, with the study name also stored inside the file as `study`. Each study gets its own file, so repeat studies of one variant and loss don't overwrite each other. Final training should be given the file for the study the team chose, rather than picking up the newest one.
 
-**Logged per run:** the config; the dataset version and input features; training loss and validation PR-AUC for each epoch; the `compute_metrics()` output (`pr_auc`, `f2`, `precision`, `recall`, `threshold`, `tp`/`fp`/`fn`); and `best_epoch` and `runtime_min`. The persistence F2 is logged with each study as the bar to beat. Total `runtime_min` shows GPU hours used against the 200-hour budget.
-
-Tracking is optional: the script still runs without a W&B login.
+What each run logs, how to read the results, and how to set up and run W&B locally are covered in the [W&B guide](wandb_guide.md).
 
 The Misinformation stream's Hugging Face training can log to the same W&B account by setting `report_to="wandb"`. Shared naming conventions are covered in the separate shared-setup card.
 
@@ -38,8 +37,8 @@ The Misinformation stream's Hugging Face training can log to the same W&B accoun
 
 | Plan step | What tracking provides |
 | --- | --- |
-| Smoke test all 4 variants (Sprint 1, local) | Runs log to a separate smoke-test group, or W&B is switched off, so test runs don't mix with real results |
-| Pick tuning data (area × years) | Each run records its dataset version and region, so results stay tied to the data they came from |
+| Smoke test all 4 variants (Sprint 1, local) | Run with `--quick` and `WANDB_MODE=disabled` (see the [W&B guide](wandb_guide.md#run)), so test runs are short and don't mix with real results |
+| Pick tuning data (area × years) | Each run records its data file and input features, so results stay tied to the data they came from |
 | L4 timing trials | `runtime_min` per run gives the hours-per-trial figure that decides whether to keep or trim the search space |
 | Loss comparison on M1 | The 3 runs are logged as their own group and compared on validation PR-AUC to pick the loss |
 | Tune all 4 variants | One group per variant, with trials compared on the dashboard and GPU hours tracked against the budget |
@@ -58,7 +57,7 @@ The Misinformation stream's Hugging Face training can log to the same W&B accoun
 
 - **Delivers roadmap item 1.3:** the prepared Optuna script is the planned tuning tool. This adds tracking so every trial is recorded and comparable, not just a best-params JSON.
 - **Covers the 1.6 optimisation work:** the loss comparison, loss tuning, threshold selection, the variant studies and the persistence comparison all appear as logged, comparable runs.
-- **Handles changing data:** each run records its dataset version and input features, so results stay comparable as new inputs (1.2) and longer training data (1.4) are added.
+- **Handles changing data:** each run records its data file and input features, so results stay comparable as new inputs (1.2) and longer training data (1.4) are added.
 - **Protects the GPU budget:** runtime per run is tracked, so the team can see whether spare hours remain for the plan's optional extras.
 - **Continuity:** runs are stored in the team W&B account, so the next trimester inherits the full history. Final runs recorded in `bushfire_forecaster_training_logs.md` can link to their W&B runs.
 - **Shared with Misinformation:** their backbone comparisons (DeBERTa, RoBERTa, Qwen3) can log to the same account.
@@ -73,14 +72,14 @@ The Misinformation stream's Hugging Face training can log to the same W&B accoun
 
 ## Tracking changes to the script
 
-These sit alongside the script changes in the tuning plan:
+These were made alongside the script changes in the tuning plan:
 
-- Add an `on_epoch_end` callback to `train_and_evaluate(config)` that reports validation PR-AUC to Optuna and logs to W&B.
-- Use validation PR-AUC, not validation loss, for pruning, patience and choosing the best epoch, so all three match the score the study maximises.
-- Apply the minimum-epoch floor: the patience counter runs from epoch 1, but neither pruning nor early stopping can end a trial before epoch 25.
-- Log one W&B run per trial, grouped by study, with config, dataset version, metrics, `best_epoch` and `runtime_min`.
-- Log the persistence F2 with each study.
-- Make W&B optional, so the script runs without a login.
+- `train_and_evaluate()` takes an `on_epoch_end` callback. `objective()` uses it to report validation PR-AUC to Optuna and log each epoch to W&B.
+- Validation PR-AUC, not validation loss, drives pruning, patience and the choice of best epoch, so all three match the score the study maximises.
+- The minimum-epoch floor: the patience counter runs from epoch 1, but neither pruning nor early stopping can end a trial before epoch 25.
+- One W&B run per trial, grouped by study, with the config, data file, features, per-epoch metrics, the best epoch's full metrics, `end_reason` and `runtime_min`.
+- The persistence F2 is stored with every run.
+- W&B is optional through `WANDB_MODE`.
 
 ## When to revisit
 
