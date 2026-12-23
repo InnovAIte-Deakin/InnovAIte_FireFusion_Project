@@ -1,6 +1,6 @@
 # FireFusion — AI Modelling
 
-The AI modelling component of the FireFusion project. This module handles all machine learning work for the system — including geospatial data ingestion from ERA5, bushfire risk forecasting, misinformation detection, a lightweight FastAPI for serving predictions, and integration with LLM APIs.
+The AI modelling component of the FireFusion project. This module handles all machine learning work for the system — including geospatial data ingestion from ERA5, bushfire risk forecasting, misinformation detection, and a lightweight FastAPI for serving predictions.
 
 ---
 
@@ -119,7 +119,6 @@ Misinformation detection model definitions using transformer-based NLP.
 | Script | Purpose |
 |---|---|
 | `deberta.py` | Defines the DeBERTa models for binary and multitask misinformation classification. Includes `classify_text()` for binary predictions, `MultiTaskDeberta` and `classify_multitask()` for misinformation, urgency, and humanitarian predictions, along with checkpoint loading and saving utilities. |
-| `llm_client.py` | Client for calling external LLM APIs (OpenAI / Google Gemini) to support narrative analysis and alternative misinformation detection approaches. |
 
 ### `src/training/`
 
