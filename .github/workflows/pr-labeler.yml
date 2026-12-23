@@ -1,0 +1,323 @@
+
+name: Automatic PR Labelling
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview labels without applying changes"
+        type: boolean
+        default: true
+      pr_number:
+        description: "Optional PR number (blank = all open PRs)"
+        type: string
+        default: ""
+
+permissions:
+  pull-requests: write
+
+jobs:
+  label-pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Classify pull requests
+        run: |
+          python3 <<'PY'
+          import os
+          import json
+          import re
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError
+
+          # -----------------------------
+          # Configuration
+          # -----------------------------
+
+          TRIMESTERS = [
+              ("2026-11-23", "T3 2026"),
+              ("2027-02-22", "T1 2027"),
+              ("2027-06-28", "T2 2027"),
+              ("2027-10-25", "T3 2027"),
+          ]
+
+          SCHEDULE_EXPIRY = "2028-02-12"
+
+          STREAM_COLOURS = {
+              "BF": "D97706",
+              "DE": "2563EB",
+              "FE": "16A34A",
+              "BE": "DC2626",
+              "MI": "9333EA",
+              "GitHub": "6B7280",
+              "Infrastructure": "0891B2",
+          }
+
+          # -----------------------------
+          # GitHub API
+          # -----------------------------
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          base = f"{os.environ['GITHUB_API_URL']}/repos/{repo}"
+
+          with open(os.environ["GITHUB_EVENT_PATH"]) as f:
+              event = json.load(f)
+
+          manual = os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+          inputs = event.get("inputs") or {}
+          dry_run = manual and str(inputs.get("dry_run", True)).lower() == "true"
+
+          def api(path, method="GET", data=None):
+              request = Request(
+                  base + path,
+                  data=json.dumps(data).encode() if data is not None else None,
+                  method=method,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                      "Content-Type": "application/json",
+                  },
+              )
+
+              with urlopen(request, timeout=30) as response:
+                  content = response.read()
+                  return json.loads(content) if content else None
+
+          def pages(path):
+              results = []
+              page = 1
+              separator = "&" if "?" in path else "?"
+
+              while True:
+                  records = api(
+                      f"{path}{separator}per_page=100&page={page}"
+                  )
+                  results.extend(records)
+
+                  if len(records) < 100:
+                      return results
+
+                  page += 1
+
+          # -----------------------------
+          # Trimester classification
+          # -----------------------------
+
+          def trimester_label(created_at):
+              created = datetime.fromisoformat(
+                  created_at.replace("Z", "+00:00")
+              ).astimezone(ZoneInfo("Australia/Melbourne"))
+
+              date = created.date().isoformat()
+
+              if date >= SCHEDULE_EXPIRY:
+                  return None
+
+              label = None
+
+              for start, trimester in TRIMESTERS:
+                  if date >= start:
+                      label = trimester
+
+              return label
+
+          # -----------------------------
+          # Stream classification
+          # -----------------------------
+
+          def stream_labels(title, paths):
+              labels = set()
+              shared_ai = False
+              root_config = False
+
+              # Optional PR title tags
+              for stream in STREAM_COLOURS:
+                  if f"[{stream.lower()}]" in title.lower():
+                      labels.add(stream)
+
+              # Changed file paths
+              for path in paths:
+                  path = path.lower()
+
+                  if path.startswith("data-engineering/"):
+                      labels.add("DE")
+
+                  elif path.startswith("frontend/"):
+                      labels.add("FE")
+
+                  elif path.startswith("backend/"):
+                      labels.add("BE")
+
+                  elif path.startswith(".github/"):
+                      labels.add("GitHub")
+
+                  elif path.startswith("infrastructure/"):
+                      labels.add("Infrastructure")
+
+                  elif path in {
+                      "readme.md",
+                      "contributing.md",
+                      "codeowners",
+                      "agents.md",
+                      "makefile",
+                      ".gitignore",
+                      ".coveragerc",
+                      "sonar-project.properties",
+                  }:
+                      root_config = True
+
+                  elif path.startswith("ai-modelling/"):
+                      bf_match = re.search(
+                          r"bushfire|convlstm|forecaster|era5|fire_risk|"
+                          r"burning_cell|summarise_historic_fires|"
+                          r"t3_tuning_training_plan",
+                          path,
+                      )
+
+                      mi_match = re.search(
+                          r"misinformation|deberta|narrative|urgency|nlp",
+                          path,
+                      )
+
+                      if bf_match:
+                          labels.add("BF")
+
+                      if mi_match:
+                          labels.add("MI")
+
+                      if not bf_match and not mi_match:
+                          shared_ai = True
+
+              # Shared AI Modelling fallback
+              if shared_ai and not labels.intersection({"BF", "MI"}):
+                  labels.update({"BF", "MI"})
+
+              # Repository configuration fallback
+              if root_config and not labels:
+                  labels.add("GitHub")
+
+              return labels
+
+          # -----------------------------
+          # Create repository labels
+          # -----------------------------
+
+          existing = {
+              label["name"].casefold()
+              for label in pages("/labels")
+          }
+
+          def ensure_label(name):
+              key = name.casefold()
+
+              if key in existing:
+                  return
+
+              colour = STREAM_COLOURS.get(name, "1D4ED8")
+
+              try:
+                  api("/labels", "POST", {
+                      "name": name,
+                      "color": colour,
+                      "description": f"FireFusion classification: {name}",
+                  })
+
+              except HTTPError as error:
+                  if error.code != 422:
+                      raise
+
+                  current = {
+                      item["name"].casefold()
+                      for item in pages("/labels")
+                  }
+
+                  if key not in current:
+                      raise
+
+              existing.add(key)
+
+          # -----------------------------
+          # Apply labels
+          # -----------------------------
+
+          def classify(number):
+              pr = api(f"/pulls/{number}")
+
+              if pr["state"] != "open" or pr["base"]["ref"] != "main":
+                  return
+
+              trimester = trimester_label(pr["created_at"])
+
+              # Leave historical PRs untouched
+              if trimester is None:
+                  print(f"PR #{number}: outside configured schedule")
+                  return
+
+              files = pages(f"/pulls/{number}/files")
+              paths = [f["filename"] for f in files]
+
+              labels = stream_labels(pr["title"], paths)
+              labels.add(trimester)
+
+              current = {
+                  label["name"].casefold()
+                  for label in pages(f"/issues/{number}/labels")
+              }
+
+              additions = {
+                  name for name in labels
+                  if name.casefold() not in current
+              }
+
+              print(f"PR #{number}: add={sorted(additions)}")
+
+              if dry_run:
+                  return
+
+              for label in additions:
+                  ensure_label(label)
+
+              if additions:
+                  api(
+                      f"/issues/{number}/labels",
+                      "POST",
+                      {"labels": sorted(additions)},
+                  )
+
+          # -----------------------------
+          # Select pull requests
+          # -----------------------------
+
+          if manual:
+              number = str(inputs.get("pr_number") or "").strip()
+
+              if number:
+                  numbers = [int(number)]
+              else:
+                  pulls = pages("/pulls?state=open&base=main")
+                  numbers = [
+                      pr["number"] for pr in pulls
+                      if trimester_label(pr["created_at"])
+                  ]
+          else:
+              numbers = [event["pull_request"]["number"]]
+
+          print(f"Dry run: {dry_run}")
+
+          for number in numbers:
+              classify(number)
+
+          print("Classification complete.")
+          PY
