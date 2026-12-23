@@ -1,5 +1,11 @@
-import pandas as pd
+import logging
 from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+logger = logging.getLogger(__name__)
+MAX_ENSO_AGE_MONTHS = 2
 
 BASE_DIR = Path("data-engineering/pipelines/fire_climate_enrichment")
 
@@ -67,9 +73,9 @@ def enrich_with_weather(fires, weather):
 
 def enrich_with_enso(fires, enso):
     fires = fires.copy()
-    enso = enso.copy()
-    # Older processed snapshots can label a missing anomaly as Neutral.
-    enso["enso_phase"] = enso["enso_phase"].where(enso["oni_anomaly"].notna())
+    # Skip unusable readings before the join so they cannot hide a valid prior month.
+    enso = enso.assign(oni_anomaly=pd.to_numeric(enso["oni_anomaly"], errors="coerce"))
+    enso = enso.loc[np.isfinite(enso["oni_anomaly"])].copy()
 
     fires["enso_match_date"] = pd.to_datetime(
         fires["record_year_month"] + "-01"
@@ -104,8 +110,18 @@ def enrich_with_enso(fires, enso):
     enriched["enso_age_months"] = age.astype("Int64")
     enriched["enso_match_status"] = "prior"
     enriched.loc[age.eq(0), "enso_match_status"] = "exact"
-    enriched.loc[age.isna(), "enso_match_status"] = "unmatched"
     enriched["enso_source_month"] = source_month.strftime("%Y-%m")
+
+    # Keep the rejected centre and age for audit, but withhold all its features.
+    unmatched = age.isna() | age.gt(MAX_ENSO_AGE_MONTHS)
+    enriched.loc[unmatched, "enso_match_status"] = "unmatched"
+    enriched.loc[unmatched, ["oni_anomaly", "enso_phase", "oni_lag6m"]] = pd.NA
+    for month, group in enriched.loc[unmatched].groupby("record_year_month", observed=True):
+        source = group["enso_source_month"].iloc[0]
+        logger.warning(
+            "ENSO missing for %s (%d fire rows). Latest valid centre: %s. Age limit: %d months.",
+            month, len(group), source if pd.notna(source) else "none", MAX_ENSO_AGE_MONTHS,
+        )
 
     return enriched
 
