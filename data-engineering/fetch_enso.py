@@ -89,6 +89,15 @@ def _transform_and_save(raw_filepath, date_stamp):
     
     # Clean ONI Anomaly value
     df['oni_anomaly'] = pd.to_numeric(df['ANOM'], errors='coerce')
+
+    # The lag lookup needs one observation per month. Never choose between conflicting readings.
+    observation = ['record_year_month', 'oni_anomaly']
+    if 'TOTAL' in df:
+        observation.append('TOTAL')
+    df = df.drop_duplicates(subset=observation).copy()
+    conflicts = df.loc[df['record_year_month'].duplicated(), 'record_year_month']
+    if not conflicts.empty:
+        raise ValueError(f"Conflicting ENSO observations for {', '.join(sorted(conflicts.unique()))}")
     
     # Derive ENSO Phase categorisation
     def assign_phase(anom):
