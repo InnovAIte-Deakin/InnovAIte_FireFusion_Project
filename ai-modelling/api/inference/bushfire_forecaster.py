@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from datetime import datetime, timedelta
 
-from api.schemas.bushfire import ForecastRequest, ForecastResponse, GeoFeatureOut, ForecastPropertiesOut, DEFAULT_FEATURE_NAMES, RISK_LEVEL_LABELS, prob_to_risk_level
+from api.schemas.bushfire import ForecastRequest, ForecastResponse, GeoFeatureOut, ForecastPropertiesOut, RISK_LEVEL_LABELS, prob_to_risk_level
 from api.model_loader import LoadedModel
 
 
@@ -57,12 +57,21 @@ def predict_bushfire_forecast(geojson_dict: dict, bundle: LoadedModel) -> dict:
             "timestamps": feature.properties.timestamps,
         })
 
-    expected_channels = bundle.metadata.get(
-        "input_channel_order",
-        bundle.metadata.get("weather_features", DEFAULT_FEATURE_NAMES),
-    )
-    weather_features = bundle.metadata.get("weather_features", DEFAULT_FEATURE_NAMES)
+    required_metadata = ("weather_features", "input_channel_order", "fire_threshold")
+    missing_metadata = [key for key in required_metadata if bundle.metadata.get(key) is None]
+    if missing_metadata:
+        raise ValueError(f"Missing required forecaster metadata: {', '.join(missing_metadata)}")
+
+    weather_features = bundle.metadata["weather_features"]
+    expected_channels = bundle.metadata["input_channel_order"]
+    if not isinstance(weather_features, list) or not isinstance(expected_channels, list):
+        raise ValueError("Forecaster feature metadata must be lists")
+    if expected_channels != weather_features + ["is_burning"]:
+        raise ValueError("Forecaster input_channel_order does not match weather_features + is_burning")
     n_weather = len(weather_features)
+    fire_threshold = bundle.metadata["fire_threshold"]
+    if not isinstance(fire_threshold, (int, float)) or not 0 <= fire_threshold <= 1:
+        raise ValueError("Forecaster fire_threshold must be between 0 and 1")
 
     if request.feature_names is not None:
         if request.feature_names != expected_channels:
@@ -113,7 +122,6 @@ def predict_bushfire_forecast(geojson_dict: dict, bundle: LoadedModel) -> dict:
             probs = probs.squeeze(axis=(2, 3))  # [n_samples, horizon, 1]
     
     # Postprocess to GeoJSON
-    fire_threshold = bundle.metadata.get("fire_threshold", 0.5)
     output_features = _postprocess_forecasts(
         probs, feature_metas, has_grid_coords, grid_shape, horizon, bundle.model_id, fire_threshold
     )

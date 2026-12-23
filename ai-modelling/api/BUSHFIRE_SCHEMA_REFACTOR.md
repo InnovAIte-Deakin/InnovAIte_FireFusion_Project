@@ -174,10 +174,11 @@ import the bushfire API.
 
 ## Follow-ups
 
-1. **Partially done.** Updated both `model_loader.py` horizon fallbacks from `2` to `1`,
-   matching the current single-ConvLSTM forecast configuration. The remaining work is to
-   ensure `fire_threshold` and the feature-name metadata are consistently available to
-   the refactored inference script. This belongs with the checkpoint/metadata work.
+1. **Done (forecaster metadata task).** The horizon fallback is `1`. The training
+   script saves `fire_threshold`, `weather_features`, and `input_channel_order` in the
+   scaler metadata; `model_loader.py` loads these keys consistently. Forecast inference
+   requires the saved values and rejects missing or inconsistent metadata instead of
+   silently using feature-name or threshold defaults. Regression tests cover this.
 2. **Done (portable JSON scaler task).** Deployed `convlstm_scaler.json` carries `grid_shape: [142, 200]` and the API loads it; without it, gridded
    requests silently keep using the 1×1 fallback.
 3. **Done.** Retired `POST /predict/bushfire/classify` and `bushfire_classifier.py`, together with
