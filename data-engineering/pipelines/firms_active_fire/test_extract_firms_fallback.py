@@ -35,40 +35,55 @@ def live_row():
     }
 
 
-def run(fetch_result, monkeypatch, allow_sample=False):
+def run(fetch_result, monkeypatch, tmp_path, allow_sample=False):
     if allow_sample:
         monkeypatch.setenv("FIRMS_ALLOW_SAMPLE_DATA", "1")
     else:
         monkeypatch.delenv("FIRMS_ALLOW_SAMPLE_DATA", raising=False)
     loader = FakeLoader()
-    code = extract_firms.main(fetch=lambda: fetch_result, loader=loader, boundary=VICTORIA)
+    code = extract_firms.main(fetch=lambda: fetch_result, loader=loader, boundary=VICTORIA,
+                              demo_file=tmp_path / "demo.csv")
     return code, loader.calls
 
 
-def test_all_sources_failing_loads_nothing_and_fails(monkeypatch):
+def test_all_sources_failing_loads_nothing_and_fails(monkeypatch, tmp_path):
     """The Dec 7 case: no sample rows go into the shared table."""
-    code, calls = run((None, ["A", "B", "C"], []), monkeypatch)
+    code, calls = run((None, ["A", "B", "C"], []), monkeypatch, tmp_path)
     assert code == 1
     assert calls == [{"rows": 0, "succeeded": [], "source": "NASA_FIRMS"}]
 
 
-def test_quiet_day_with_zero_detections_is_not_replaced_by_samples(monkeypatch):
+def test_quiet_day_with_zero_detections_is_not_replaced_by_samples(monkeypatch, tmp_path):
     empty = pd.DataFrame(columns=list(live_row()))
-    code, calls = run((empty, ["A"], ["A"]), monkeypatch)
+    code, calls = run((empty, ["A"], ["A"]), monkeypatch, tmp_path)
     assert code == 0
     assert calls == [{"rows": 0, "succeeded": ["A"], "source": "NASA_FIRMS"}]
 
 
-def test_live_data_is_loaded_as_nasa_firms(monkeypatch):
-    code, calls = run((pd.DataFrame([live_row()]), ["A"], ["A"]), monkeypatch)
+def test_live_data_is_loaded_as_nasa_firms(monkeypatch, tmp_path):
+    code, calls = run((pd.DataFrame([live_row()]), ["A"], ["A"]), monkeypatch, tmp_path)
     assert code == 0
     assert calls == [{"rows": 1, "succeeded": ["A"], "source": "NASA_FIRMS"}]
 
 
-def test_sample_data_only_when_asked_and_clearly_labelled(monkeypatch):
-    code, calls = run((None, ["A"], []), monkeypatch, allow_sample=True)
+def test_demo_sample_data_never_reaches_the_database(monkeypatch, tmp_path):
+    """Demo mode writes a local CSV and does not call the loader at all."""
+    code, calls = run((None, ["A"], []), monkeypatch, tmp_path, allow_sample=True)
     assert code == 0
-    assert len(calls) == 1
-    assert calls[0]["source"] == "SAMPLE_DATA"
-    assert calls[0]["succeeded"] == ["SAMPLE_DATA"]
-    assert calls[0]["rows"] > 0
+    assert calls == []
+    demo = pd.read_csv(tmp_path / "demo.csv")
+    assert len(demo) == 40
+
+
+def test_partial_coverage_keeps_the_sources_that_answered(monkeypatch, tmp_path):
+    code, calls = run((pd.DataFrame([live_row()]), ["A", "B", "C"], ["A"]), monkeypatch, tmp_path)
+    assert code == 0
+    assert calls == [{"rows": 1, "succeeded": ["A"], "source": "NASA_FIRMS"}]
+
+
+def test_run_status_only_success_when_every_source_answered():
+    assert extract_firms.run_status(["A", "B"], ["A", "B"]) == ("SUCCESS", None)
+    assert extract_firms.run_status(["A", "B", "C"], ["A"]) == ("PARTIAL", "Sources that failed: B,C")
+    assert extract_firms.run_status(["A", "B"], [])[0] == "FAILED"
+    # a quiet day where only one satellite answered is still PARTIAL, not "no fire"
+    assert extract_firms.run_status(["A", "B"], ["B"])[0] == "PARTIAL"
