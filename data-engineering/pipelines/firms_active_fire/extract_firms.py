@@ -18,12 +18,15 @@ Real API endpoint (documented for production use):
 
     Victoria, Australia bounding box: 140.9,-39.2,150.0,-33.9
 
-NOTE ON THIS SANDBOX:
-    firms.modaps.eosdis.nasa.gov is not reachable from this environment's
-    network allowlist, so live fetch below will fail over automatically
-    to `generate_sample_firms_data()`, which produces realistic sample
-    hotspots in the exact FIRMS CSV schema over Victoria. Swap in your
-    MAP_KEY and this script will pull real data unmodified elsewhere.
+SAMPLE DATA AND RUN STATUS:
+    If every live source fails, nothing is loaded and the run is logged as
+    FAILED (exit code 1). If only some sources answer, their rows are loaded
+    but the run is logged as PARTIAL, with the missing sources in
+    error_message, so a quiet window is never mistaken for full coverage.
+    SUCCESS means every source answered (zero rows is then a real quiet day).
+    `generate_sample_firms_data()` is only used for local demos when
+    FIRMS_ALLOW_SAMPLE_DATA=1 is set, and then it is written to a local CSV
+    (firms_sample_demo.csv) and never sent to the database.
 
 Developer Instructions compliance:
     1. Source documented above (URL + comments).
@@ -43,6 +46,7 @@ CHANGELOG (this revision):
 
 import os
 import io
+import sys
 import math
 import random
 import logging
@@ -124,7 +128,7 @@ def fetch_firms_data(map_key=FIRMS_MAP_KEY, sources=FIRMS_SOURCES, area=VIC_BBOX
             continue
 
     if not frames:
-        log.warning("All live FIRMS sources failed. Falling back to sample data.")
+        log.error("All live FIRMS sources failed.")
         return None, sources, succeeded
 
     combined = pd.concat(frames, ignore_index=True)
@@ -340,6 +344,17 @@ def finish_run_log(cur, run_id, status, sources_succeeded, rows_fetched, rows_in
     )
 
 
+def run_status(sources_attempted, sources_succeeded):
+    """SUCCESS only when every source answered. PARTIAL when some did, so
+    downstream users don't treat missing satellites as "no fire here"."""
+    missing = [s for s in sources_attempted if s not in sources_succeeded]
+    if not sources_succeeded:
+        return "FAILED", "All FIRMS sources failed; nothing loaded."
+    if missing:
+        return "PARTIAL", "Sources that failed: " + ",".join(missing)
+    return "SUCCESS", None
+
+
 def load_to_db(df, sources_attempted, sources_succeeded, record_type="ACTIVE", source="NASA_FIRMS"):
     df = df.copy()
     df["latitude"] = df["latitude"].astype(float)
@@ -412,7 +427,7 @@ def load_to_db(df, sources_attempted, sources_succeeded, record_type="ACTIVE", s
 
             conn.commit()
 
-        status = "SUCCESS" if sources_succeeded else "PARTIAL"
+        status, error_message = run_status(sources_attempted, sources_succeeded)
 
     except Exception as e:
         error_message = str(e)
@@ -430,16 +445,58 @@ def load_to_db(df, sources_attempted, sources_succeeded, record_type="ACTIVE", s
 # ---------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------
-def main(fetch = fetch_firms_data, loader = load_to_db, boundary = None):
-    df, attempted, succeeded = fetch()
-    if df is None or df.empty:
-        df = generate_sample_firms_data(n = 40)
-        succeeded = ["SAMPLE_DATA"]
+SAMPLE_DEMO_FILE = Path(__file__).resolve().parent / "firms_sample_demo.csv"
 
-    if boundary is None:
-        boundary = load_victoria_boundary()
-    df = filter_to_victoria_boundary(df, boundary)
+# Columns of a FIRMS CSV, used for an empty frame when nothing was fetched.
+SAMPLE_COLUMNS = [
+    "latitude", "longitude", "bright_ti4", "scan", "track", "acq_date", "acq_time",
+    "satellite", "instrument", "confidence", "version", "bright_ti5", "frp",
+    "daynight", "source_product",
+]
+
+
+def sample_data_allowed():
+    """Sample data is only for local demos, and only when asked for explicitly."""
+    return os.environ.get("FIRMS_ALLOW_SAMPLE_DATA") == "1"
+
+
+def main(fetch = fetch_firms_data, loader = load_to_db, boundary = None, demo_file = SAMPLE_DEMO_FILE):
+    """
+    Fetch live FIRMS data and load it.
+
+    - Live data (even zero rows on a quiet day) is loaded as NASA_FIRMS. The
+      run is SUCCESS if every source answered, PARTIAL if only some did.
+    - If every source fails, nothing is loaded into Fire_Incident_Record:
+      the run is logged as FAILED and the script exits with code 1, so the
+      scheduled workflow shows the failure instead of hiding it.
+    - Generated sample data is only made when FIRMS_ALLOW_SAMPLE_DATA=1 is
+      set (local demos). It goes to a local CSV and never to the database.
+    """
+    df, attempted, succeeded = fetch()
+
+    if df is None:
+        if sample_data_allowed():
+            sample = generate_sample_firms_data(n = 40)
+            sample.to_csv(demo_file, index = False)
+            log.warning(f"No live FIRMS data. Wrote {len(sample)} sample rows to {demo_file} (not the database).")
+            return 0
+        log.error("No live FIRMS data. Not loading sample data into the shared table.")
+        loader(pd.DataFrame(columns=SAMPLE_COLUMNS), attempted, [], record_type = "ACTIVE", source = "NASA_FIRMS")
+        return 1
+
+    missing = [s for s in attempted if s not in succeeded]
+    if missing:
+        log.warning(f"Only some FIRMS sources answered. Missing: {', '.join(missing)}. Run will be logged as PARTIAL.")
+
+    if not df.empty:
+        if boundary is None:
+            boundary = load_victoria_boundary()
+        df = filter_to_victoria_boundary(df, boundary)
+    else:
+        log.info("Live FIRMS sources returned no detections for this window.")
+
     loader(df, attempted, succeeded, record_type = "ACTIVE", source = "NASA_FIRMS")
+    return 0
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
