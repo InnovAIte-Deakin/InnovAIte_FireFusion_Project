@@ -33,6 +33,10 @@ GENERATED_AT_CACHE_KEY = "predictions:generated_at"
 # inert defaults (real values, if already set, win).
 os.environ.setdefault("DB_URL", "postgresql://localhost/unused")
 os.environ.setdefault("BROKER_URL", "amqp://localhost/unused")
+os.environ.setdefault(
+    "AGGREGATOR_API_KEY",
+    os.getenv("API_KEY", "local-development-key"),
+)
 
 # forecast_service imports the top-level shared/ package (shared/tracing.py),
 # which lives in backend/ next to each service. In the images it sits beside

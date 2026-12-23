@@ -4,9 +4,6 @@ from typing import Any
 from pydantic import BaseModel, Field, model_validator
 
 
-# Current feature order expected by the AI model.
-# This may expand later if live fire-event data is added,
-# but the overall request structure is expected to stay the same.
 EXPECTED_AI_FEATURE_NAMES = [
     "era5land_temperature_2m_c",
     "era5_dewpoint_temperature_2m_c",
@@ -15,17 +12,14 @@ EXPECTED_AI_FEATURE_NAMES = [
     "era5_v_component_of_wind_10m",
     "era5land_surface_solar_radiation_downwards",
     "era5land_skin_temperature_c",
+    "is_burning",
 ]
 
 AI_INPUT_TIMESTEPS = 30
+AI_INPUT_CHANNELS = 8
 
 
 class AIGridCellProperties(BaseModel):
-    """
-    Properties for one grid cell sent to the AI forecast endpoint.
-    Each cell contains 30 historical timesteps of model input data.
-    """
-
     id: str
     observations: list[list[float]]
     timestamps: list[datetime]
@@ -34,41 +28,41 @@ class AIGridCellProperties(BaseModel):
 
     @model_validator(mode="after")
     def validate_observation_shape(self):
-        # The current model expects 30 historical timesteps per cell.
         if len(self.observations) != AI_INPUT_TIMESTEPS:
             raise ValueError(
-                f"AI forecast request requires {AI_INPUT_TIMESTEPS} "
-                f"observation timesteps, received {len(self.observations)}"
+                f"Expected {AI_INPUT_TIMESTEPS} timesteps, "
+                f"received {len(self.observations)}"
             )
 
         if len(self.timestamps) != AI_INPUT_TIMESTEPS:
             raise ValueError(
-                f"AI forecast request requires {AI_INPUT_TIMESTEPS} "
-                f"timestamps, received {len(self.timestamps)}"
+                f"Expected {AI_INPUT_TIMESTEPS} timestamps, "
+                f"received {len(self.timestamps)}"
             )
+
+        for index, observation in enumerate(self.observations):
+            if len(observation) != AI_INPUT_CHANNELS:
+                raise ValueError(
+                    f"Observation {index} must contain "
+                    f"{AI_INPUT_CHANNELS} channels, "
+                    f"received {len(observation)}"
+                )
+
+            if observation[7] not in (0.0, 1.0):
+                raise ValueError(
+                    f"Observation {index}: is_burning must be 0 or 1"
+                )
 
         return self
 
 
 class AIGridCell(BaseModel):
-    """
-    GeoJSON Feature representing one model input grid cell.
-    """
-
     type: str = "Feature"
     geometry: dict[str, Any]
     properties: AIGridCellProperties
 
 
 class AIForecastRequest(BaseModel):
-    """
-    Request structure used for POST /predict/bushfire/forecast.
-
-    feature_names defines the order of values in each observations row.
-    The number of model input features can change without changing the
-    overall GeoJSON request structure.
-    """
-
     type: str = "FeatureCollection"
     features: list[AIGridCell]
 
@@ -78,18 +72,21 @@ class AIForecastRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_feature_shape(self):
-        # Every observation row must match the supplied feature_names order.
-        expected_count = len(self.feature_names)
+        if self.feature_names != EXPECTED_AI_FEATURE_NAMES:
+            raise ValueError(
+                "Feature names or channel order do not match "
+                "the eight-channel ConvLSTM contract"
+            )
 
         for feature in self.features:
             for index, observation in enumerate(
                 feature.properties.observations
             ):
-                if len(observation) != expected_count:
+                if len(observation) != len(self.feature_names):
                     raise ValueError(
                         f"Observation {index} contains "
-                        f"{len(observation)} values but "
-                        f"{expected_count} feature_names were supplied"
+                        f"{len(observation)} values; expected "
+                        f"{len(self.feature_names)}"
                     )
 
         return self

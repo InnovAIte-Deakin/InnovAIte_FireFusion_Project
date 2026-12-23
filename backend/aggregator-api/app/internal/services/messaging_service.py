@@ -1,8 +1,8 @@
 import aio_pika
-import json
 from aio_pika.abc import AbstractRobustConnection
 from aio_pika.abc import AbstractChannel
 from ...config.config import environment
+from shared.convlstm_transport import CONTENT_TYPE
 from shared.tracing import inject_trace_context
 
 class MessagingService:
@@ -11,15 +11,15 @@ class MessagingService:
         self.connection: AbstractRobustConnection = connection
         self.channel: AbstractChannel = channel
 
-    async def publish_to_forecast_model(self, payload):
+    async def publish_to_forecast_model(self, payload: bytes, window_end):
         # aio_pika has no auto-instrumentation, so the current trace context
         # (see AggregatorService.handle_events_update) is carried across the
         # RabbitMQ boundary explicitly, as W3C traceparent message headers.
         await self.channel.default_exchange.publish(
             aio_pika.Message(
-                body=json.dumps(payload).encode("utf-8"),
-                content_type="application/json",
-                headers=inject_trace_context(),
+                body=payload,
+                content_type=CONTENT_TYPE,
+                headers={**inject_trace_context(), "window_end": window_end.isoformat()},
             ),
             routing_key="forecast",
         )
