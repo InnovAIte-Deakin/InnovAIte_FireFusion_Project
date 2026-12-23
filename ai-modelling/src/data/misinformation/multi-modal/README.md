@@ -1,0 +1,29 @@
+# FireFusion multimodal datasets
+
+The prepared files are ready to use. Each line in a JSONL file is one record. Image paths are relative to the JSONL file's folder.
+
+To rebuild a dataset, run its command from this folder with Python 3.10+. Replace the input paths with your local folders and choose a new output folder. For scripts that process images, install Pillow with `python -m pip install Pillow`.
+
+## MediaEval 2015
+
+**Does combining text and images improve misinformation detection?** A genuine photo can mislead when its caption links it to the wrong event. [MediaEval 2015](https://www.multimediaeval.org/mediaeval2015/verifyingmultimediause/) provides 13,670 labelled posts to measure how often a model detects misleading image use. Cite [Boididou et al. (2018)](https://doi.org/10.1007/s13735-017-0143-x).
+
+| File | How to use it in the analysis |
+| --- | --- |
+| [train.jsonl](mediaeval/train.jsonl) | Train three models on the same 10,185 posts using `text` alone, the images in `image_paths` alone, and both together. Use `label` (0 real, 1 fake) to classify how the post uses its images. |
+| [validation.jsonl](mediaeval/validation.jsonl) | Use these 1,553 posts to choose each model's settings and decision threshold. |
+| [test.jsonl](mediaeval/test.jsonl) | Score each of the 1,932 posts once, even if it has several images. Match predictions by `post_id` to see which errors the combined model fixes or introduces. |
+| [image_sources.jsonl](mediaeval/image_sources.jsonl) | Match each path in `image_paths` to `image_path` to trace a misclassified post's images back to their original files. |
+
+Use the supplied splits so related posts stay together. Exclude labels, IDs and filenames from model inputs. Report precision, recall and F1 for the fake class. Check whether the combined model beats both alternatives on F1.
+
+**Preparation**
+
+The script cleans posts, skips duplicate IDs and saves images as PNGs. Set `--project-root` to the workspace with the original images and these two local review files under `data/processed/sprint1_review/multimodal-claim-image/`.
+
+- `mediaeval_verified_pairs.jsonl` supplies post text, labels and original image paths.
+- `mediaeval_comparison_splits.jsonl` assigns each `post_id` to a split and a `group_id`.
+
+```powershell
+python prepare_mediaeval.py --project-root ./FireFusion --output ./mediaeval2015-rebuilt
+```
